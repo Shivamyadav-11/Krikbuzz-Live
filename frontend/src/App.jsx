@@ -1,0 +1,40 @@
+import { Navigate, Route, Routes } from 'react-router-dom';
+import Layout from './components/Layout';
+import ProtectedRoute from './components/ProtectedRoute';
+import HomePage from './pages/HomePage';
+import LiveMatchPage from './pages/LiveMatchPage';
+import ScorecardPage from './pages/ScorecardPage';
+import PredictionsPage from './pages/PredictionsPage';
+import LeaderboardPage from './pages/LeaderboardPage';
+import FanChatPage from './pages/FanChatPage';
+import AskMatchPage from './pages/AskMatchPage';
+import LoginPage from './pages/LoginPage';
+import SignupPage from './pages/SignupPage';
+import AdminDashboardPage from './pages/AdminDashboardPage';
+
+export default function App() {
+  return (
+    <Layout>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/match/:id" element={<LiveMatchPage />} />
+        <Route path="/match/:id/scorecard" element={<ScorecardPage />} />
+        <Route path="/match/:id/predictions" element={<PredictionsPage />} />
+        <Route path="/match/:id/leaderboard" element={<LeaderboardPage />} />
+        <Route path="/match/:id/chat" element={<FanChatPage />} />
+        <Route path="/match/:id/ask" element={<AskMatchPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/signup" element={<SignupPage />} />
+        <Route
+          path="/admin"
+          element={
+            <ProtectedRoute requireAdmin>
+              <AdminDashboardPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Layout>
+  );
+}

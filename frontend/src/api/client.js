@@ -1,0 +1,68 @@
+import axios from 'axios';
+
+const API_BASE = import.meta.env.VITE_API_URL || '';
+export const WS_BASE = import.meta.env.VITE_WS_URL || API_BASE || window.location.origin;
+
+const api = axios.create({
+  baseURL: API_BASE,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+  timeout: 15000,
+});
+
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('krikbuzz_token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const message =
+      error?.response?.data?.error ||
+      error?.response?.data?.message ||
+      error?.message ||
+      'Request failed';
+    error.friendlyMessage = message;
+    return Promise.reject(error);
+  }
+);
+
+export const authAPI = {
+  signup: (payload) => api.post('/api/auth/signup', payload).then((r) => r.data),
+  login: (payload) => api.post('/api/auth/login', payload).then((r) => r.data),
+  me: () => api.get('/api/auth/me').then((r) => r.data),
+};
+
+export const matchAPI = {
+  health: () => api.get('/api/health').then((r) => r.data),
+  list: () => api.get('/api/matches').then((r) => r.data),
+  get: (id) => api.get(`/api/matches/${id}`).then((r) => r.data),
+  balls: (id, since = 0) =>
+    api.get(`/api/matches/${id}/balls`, { params: { since } }).then((r) => r.data),
+  scorecard: (id) => api.get(`/api/matches/${id}/scorecard`).then((r) => r.data),
+  summary: (id) => api.get(`/api/matches/${id}/summary`).then((r) => r.data),
+  predictions: (id) => api.get(`/api/matches/${id}/predictions`).then((r) => r.data),
+  submitPrediction: (id, payload) =>
+    api.post(`/api/matches/${id}/predictions`, payload).then((r) => r.data),
+  leaderboard: (id) => api.get(`/api/matches/${id}/leaderboard`).then((r) => r.data),
+  chatHistory: (id) => api.get(`/api/matches/${id}/chat`).then((r) => r.data),
+  sendChat: (id, text) => api.post(`/api/matches/${id}/chat`, { text }).then((r) => r.data),
+  ask: (id, question) => api.post(`/api/matches/${id}/ask`, { question }).then((r) => r.data),
+  simulate: (id, payload = {}) =>
+    api.post(`/api/matches/${id}/simulate`, payload).then((r) => r.data),
+};
+
+export const adminAPI = {
+  overview: () => api.get('/api/admin/overview').then((r) => r.data),
+  users: () => api.get('/api/admin/users').then((r) => r.data),
+  moderation: () => api.get('/api/admin/moderation').then((r) => r.data),
+  simulate: (id, action) =>
+    api.post(`/api/matches/${id}/simulate`, { action }).then((r) => r.data),
+};
+
+export default api;

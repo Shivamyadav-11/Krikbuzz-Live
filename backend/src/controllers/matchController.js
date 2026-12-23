@@ -1,0 +1,186 @@
+const Match = require('../models/Match');
+const Ball = require('../models/Ball');
+const { AppError } = require('../middleware/errorHandler');
+const { computeMatchScorecard } = require('../services/scoringEngine');
+const { generateAndStoreInningsSummary } = require('../services/aiService');
+const simulator = require('../services/simulator');
+
+function sanitizeMatch(match) {
+  if (!match) return null;
+  const copy = { ...match };
+  if (copy.metadata?.lineups) {
+    const { lineups, ...restMeta } = copy.metadata;
+    copy.metadata = restMeta;
+  }
+  return copy;
+}
+
+async function listMatches(_req, res, next) {
+  try {
+    const matches = await Match.find({}).sort({ createdAt: 1 }).lean();
+    return res.status(200).json({
+      matches: matches.map(sanitizeMatch),
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function getMatch(req, res, next) {
+  try {
+    const match = await Match.findOne({ matchId: req.params.id }).lean();
+    if (!match) {
+      throw new AppError(404, `Match "${req.params.id}" not found`);
+    }
+    return res.status(200).json({ match: sanitizeMatch(match) });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function getMatchBalls(req, res, next) {
+  try {
+    const matchId = req.params.id;
+    const rawSince = req.query.since;
+    const since = rawSince !== undefined ? Number(rawSince) : 0;
+
+    if (!Number.isFinite(since) || since < 0) {
+      throw new AppError(400, 'since query parameter must be a non-negative number');
+    }
+
+    const balls = await Ball.find({
+      matchId,
+      seq: { $gt: since },
+    })
+      .sort({ seq: 1 })
+      .limit(500)
+      .lean();
+
+    return res.status(200).json({
+      balls: balls.map((b) => ({
+        type: 'ball',
+        seq: b.seq,
+        matchId: b.matchId,
+        innings: b.innings,
+        over: b.over,
+        ball: b.ball,
+        displayOver: b.displayOver,
+        batsman: b.batsman,
+        nonStriker: b.nonStriker,
+        bowler: b.bowler,
+        runs: b.runs,
+        totalBallRuns: b.totalBallRuns,
+        wickets: b.wickets,
+        isWicket: b.wickets > 0,
+        wicketType: b.wicketType,
+        dismissedPlayer: b.dismissedPlayer,
+        extras: b.extras,
+        isLegal: b.isLegal,
+        commentary: b.commentary,
+        aiEnhanced: Boolean(b.aiEnhanced),
+        timestamp: b.timestamp,
+      })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function getScorecard(req, res, next) {
+  try {
+    const matchId = req.params.id;
+    const match = await Match.findOne({ matchId }).lean();
+    if (!match) {
+      throw new AppError(404, `Match "${matchId}" not found`);
+    }
+    const balls = await Ball.find({ matchId }).sort({ seq: 1 }).lean();
+    const scorecard = computeMatchScorecard(match, balls);
+    scorecard.match = sanitizeMatch(scorecard.match);
+    return res.status(200).json(scorecard);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function getInningsSummary(req, res, next) {
+  try {
+    const matchId = req.params.id;
+    const match = await Match.findOne({ matchId }).lean();
+    if (!match) {
+      throw new AppError(404, `Match "${matchId}" not found`);
+    }
+
+    let summaries = match.inningsSummaries || [];
+    if (summaries.length === 0) {
+      const currentInn = match.currentInnings || 1;
+      const generated = await generateAndStoreInningsSummary(match, currentInn);
+      if (generated) summaries = [generated];
+    }
+
+    return res.status(200).json({ matchId, summaries });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function simulateMatch(req, res, next) {
+  try {
+    const matchId = req.params.id;
+    const { action = 'step', outcome = null } = req.body || {};
+
+    const exists = await Match.exists({ matchId });
+    if (!exists) {
+      throw new AppError(404, `Match "${matchId}" not found`);
+    }
+
+    if (action === 'start' || action === 'resume') {
+      const match = await simulator.setMatchActive(matchId, true);
+      return res.status(200).json({
+        message: `Simulator started for match "${matchId}"`,
+        match: sanitizeMatch(match),
+        running: simulator.isRunning(matchId),
+      });
+    }
+
+    if (action === 'pause' || action === 'stop') {
+      const match = await simulator.setMatchActive(matchId, false);
+      return res.status(200).json({
+        message: `Simulator paused for match "${matchId}"`,
+        match: sanitizeMatch(match),
+        running: simulator.isRunning(matchId),
+      });
+    }
+
+    if (action === 'reset') {
+      const match = await simulator.resetMatch(matchId);
+      return res.status(200).json({
+        message: `Match "${matchId}" has been reset`,
+        match: sanitizeMatch(match),
+      });
+    }
+
+    const result = await simulator.simulateBall(matchId, outcome);
+    if (!result) {
+      return res.status(200).json({
+        message: 'Simulation tick skipped (match completed or delivery already in flight)',
+      });
+    }
+
+    return res.status(200).json({
+      message: 'Simulated 1 delivery successfully',
+      ball: result.ball,
+      match: sanitizeMatch(result.match),
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+module.exports = {
+  listMatches,
+  getMatch,
+  getMatchBalls,
+  getScorecard,
+  getInningsSummary,
+  simulateMatch,
+};

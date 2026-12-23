@@ -1,0 +1,578 @@
+const env = require('../config/env');
+const Match = require('../models/Match');
+const Ball = require('../models/Ball');
+const { computeMatchScorecard } = require('./scoringEngine');
+
+const MAX_QUESTION_LENGTH = 500;
+const MAX_CHAT_LENGTH = 500;
+const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+const BLOCKED_TERMS_PATTERNS = [
+  /\b(fuck|fucking|fucker|motherfucker|shit|bullshit|bitch|asshole|bastard|dickhead|cunt|slut|whore)\b/i,
+  /\b(idiot|moron|stupid\s+loser|kill\s+yourself|kys|die\s+you|hate\s+you\s+all)\b/i,
+  /\b(nigger|faggot|retard|chutiya|madarchod|behenchod|bhosdike|harami|gaandu)\b/i,
+  /\b(go\s+kill\s+yourself|i\s+will\s+kill\s+you|bomb\s+the\s+stadium)\b/i,
+];
+
+const aiMetrics = {
+  totalCalls: 0,
+  totalSuccesses: 0,
+  totalErrors: 0,
+  totalFallbacks: 0,
+  totalRetries: 0,
+  lastSuccessAt: null,
+  lastErrorAt: null,
+  lastErrorCode: null,
+};
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getAIStatus() {
+  const configured = Boolean(env.geminiApiKey && env.geminiApiKey.trim().length > 0);
+  return {
+    configured,
+    model: env.geminiModel,
+    mode: configured ? 'gemini-with-fallback' : 'deterministic-fallback',
+    timeoutMs: env.geminiTimeoutMs,
+    maxRetries: env.geminiMaxRetries,
+    metrics: { ...aiMetrics },
+  };
+}
+
+function resetAIMetrics() {
+  aiMetrics.totalCalls = 0;
+  aiMetrics.totalSuccesses = 0;
+  aiMetrics.totalErrors = 0;
+  aiMetrics.totalFallbacks = 0;
+  aiMetrics.totalRetries = 0;
+  aiMetrics.lastSuccessAt = null;
+  aiMetrics.lastErrorAt = null;
+  aiMetrics.lastErrorCode = null;
+}
+
+function logAIError(event, meta = {}) {
+  console.warn(
+    JSON.stringify({
+      level: 'warn',
+      component: 'aiService',
+      event,
+      model: env.geminiModel,
+      timestamp: new Date().toISOString(),
+      ...meta,
+    })
+  );
+}
+
+async function callGemini(
+  prompt,
+  {
+    maxOutputTokens = 220,
+    temperature = 0.2,
+    timeoutMs = env.geminiTimeoutMs,
+    maxRetries = env.geminiMaxRetries,
+    fetchImpl = global.fetch,
+    apiKeyOverride = undefined,
+    baseDelayMs = 250,
+  } = {}
+) {
+  const apiKey = apiKeyOverride !== undefined ? apiKeyOverride : env.geminiApiKey;
+  if (!apiKey || typeof fetchImpl !== 'function') {
+    aiMetrics.totalFallbacks += 1;
+    return null;
+  }
+
+  // Send key via header so access/proxy logs never capture credentials in URLs
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    env.geminiModel
+  )}:generateContent`;
+
+  const safePrompt = String(prompt || '').slice(0, 16000);
+  aiMetrics.totalCalls += 1;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: safePrompt }] }],
+          generationConfig: {
+            temperature,
+            maxOutputTokens,
+          },
+        }),
+      });
+
+      if (!response.ok) {
+        const status = response.status;
+        aiMetrics.lastErrorAt = new Date().toISOString();
+        aiMetrics.lastErrorCode = `HTTP_${status}`;
+
+        if (RETRYABLE_STATUSES.has(status) && attempt < maxRetries) {
+          aiMetrics.totalRetries += 1;
+          const backoff = baseDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 80);
+          logAIError('gemini_transient_retry', { status, attempt: attempt + 1, backoffMs: backoff });
+          await sleep(backoff);
+          continue;
+        }
+
+        aiMetrics.totalErrors += 1;
+        aiMetrics.totalFallbacks += 1;
+        logAIError('gemini_http_error', { status, attempt: attempt + 1 });
+        return null;
+      }
+
+      const json = await response.json();
+      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (typeof text === 'string' && text.trim()) {
+        aiMetrics.totalSuccesses += 1;
+        aiMetrics.lastSuccessAt = new Date().toISOString();
+        return text.trim();
+      }
+
+      aiMetrics.totalErrors += 1;
+      aiMetrics.totalFallbacks += 1;
+      aiMetrics.lastErrorAt = new Date().toISOString();
+      aiMetrics.lastErrorCode = 'EMPTY_RESPONSE';
+      logAIError('gemini_empty_response', { attempt: attempt + 1 });
+      return null;
+    } catch (err) {
+      const isTimeout = err?.name === 'AbortError';
+      const code = isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR';
+      aiMetrics.lastErrorAt = new Date().toISOString();
+      aiMetrics.lastErrorCode = code;
+
+      if (attempt < maxRetries) {
+        aiMetrics.totalRetries += 1;
+        const backoff = baseDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 80);
+        logAIError('gemini_retry_after_error', { code, attempt: attempt + 1, backoffMs: backoff });
+        await sleep(backoff);
+        continue;
+      }
+
+      aiMetrics.totalErrors += 1;
+      aiMetrics.totalFallbacks += 1;
+      logAIError('gemini_request_failed', { code, attempt: attempt + 1 });
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}
+
+async function generateBallCommentary(ball, context = {}, options = {}) {
+  if (!options.apiKeyOverride && !env.geminiApiKey) return null;
+
+  const prompt = [
+    'You are a crisp cricket commentator. Write ONE short engaging sentence (max 22 words) describing ONLY the delivery below.',
+    'Do NOT invent any numbers, statistics, or events not explicitly given.',
+    `Ball facts: ${JSON.stringify({
+      bowler: ball.bowler,
+      batsman: ball.batsman,
+      runsOffBat: ball.runs,
+      extras: ball.extras,
+      isWicket: ball.wickets > 0,
+      wicketType: ball.wicketType,
+      over: ball.displayOver,
+      scoreAfterBall: `${context.totalRuns}/${context.totalWickets}`,
+      oversAfterBall: context.oversDisplay,
+      battingTeam: context.battingTeam,
+    })}`,
+    'Output ONLY the commentary line with no quotes.',
+  ].join('\n');
+
+  return callGemini(prompt, {
+    maxOutputTokens: 60,
+    temperature: 0.5,
+    timeoutMs: Math.min(env.geminiTimeoutMs, 4500),
+    maxRetries: 0, // Keep commentary lightweight
+    ...options,
+  });
+}
+
+function buildStructuredMatchContext(match, balls) {
+  const scorecard = computeMatchScorecard(match, balls);
+  const currentInnNumber = match.currentInnings || 1;
+  const currentInn =
+    scorecard.innings.find((i) => i.innings === currentInnNumber) ||
+    scorecard.innings[scorecard.innings.length - 1];
+  const firstInn = scorecard.innings.find((i) => i.innings === 1) || null;
+  const maxOvers = Number(match.metadata?.maxOvers) || 20;
+
+  const allBatters = currentInn ? [...currentInn.batting] : [];
+  const topScorer = allBatters.sort((a, b) => b.runs - a.runs || a.balls - b.balls)[0] || null;
+  const allBowlers = currentInn ? [...currentInn.bowling] : [];
+  const topBowler = allBowlers.sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)[0] || null;
+
+  const target = currentInnNumber === 2 && firstInn ? firstInn.runs + 1 : match.target || null;
+  const runsRequired = target && currentInn ? Math.max(0, target - currentInn.runs) : null;
+  const ballsRemaining = currentInn
+    ? Math.max(0, maxOvers * 6 - currentInn.legalBalls)
+    : maxOvers * 6;
+  const lastBall = balls.length > 0 ? balls[balls.length - 1] : null;
+
+  return {
+    matchId: match.matchId,
+    title: match.title,
+    status: match.status,
+    venue: match.venue,
+    format: match.format,
+    maxOvers,
+    currentInnings: currentInnNumber,
+    battingTeam: currentInn?.battingTeam || match.teams?.batting,
+    bowlingTeam: currentInn?.bowlingTeam || match.teams?.bowling,
+    score: currentInn?.runs ?? 0,
+    wickets: currentInn?.wickets ?? 0,
+    overs: currentInn?.oversDisplay || '0.0',
+    runRate: currentInn?.runRate || '0.00',
+    extras: currentInn?.extras || { wides: 0, noBalls: 0, byes: 0, legByes: 0, total: 0 },
+    fours: currentInn?.fours ?? 0,
+    sixes: currentInn?.sixes ?? 0,
+    target,
+    runsRequired,
+    ballsRemaining,
+    topScorer,
+    topBowler,
+    currentBatters: currentInn?.currentBatters || [],
+    currentBowler: currentInn?.currentBowler || null,
+    lastOver: currentInn?.lastOver || null,
+    overSummaries: currentInn?.overSummaries || [],
+    fallOfWickets: currentInn?.fallOfWickets || [],
+    totalBallsRecorded: balls.length,
+    lastBall: lastBall
+      ? {
+          seq: lastBall.seq,
+          over: lastBall.displayOver,
+          batsman: lastBall.batsman,
+          bowler: lastBall.bowler,
+          runs: lastBall.runs,
+          wickets: lastBall.wickets,
+          commentary: lastBall.commentary,
+        }
+      : null,
+    firstInningsSummary: firstInn
+      ? {
+          battingTeam: firstInn.battingTeam,
+          runs: firstInn.runs,
+          wickets: firstInn.wickets,
+          overs: firstInn.oversDisplay,
+        }
+      : null,
+    result: match.metadata?.result || null,
+  };
+}
+
+function answerDeterministically(question, ctx) {
+  const q = question.toLowerCase();
+
+  if (ctx.totalBallsRecorded === 0) {
+    return `No deliveries have been bowled yet in ${ctx.title}, so live match statistics are currently unavailable.`;
+  }
+
+  if (/\b(top\s*scorer|highest\s*scorer|most\s*runs|leading\s*scorer|best\s*bat)\b/.test(q)) {
+    if (!ctx.topScorer) {
+      return 'Top scorer information is unavailable from the stored match data.';
+    }
+    return `The current top scorer for ${ctx.battingTeam} is ${ctx.topScorer.name} with ${ctx.topScorer.runs} runs off ${ctx.topScorer.balls} balls (${ctx.topScorer.fours} four${ctx.topScorer.fours === 1 ? '' : 's'}, ${ctx.topScorer.sixes} six${ctx.topScorer.sixes === 1 ? '' : 'es'}, SR ${ctx.topScorer.strikeRate}).`;
+  }
+
+  if (/\b(top\s*bowler|most\s*wickets|leading\s*wicket|best\s*bowl)\b/.test(q)) {
+    if (!ctx.topBowler) {
+      return 'Bowling statistics are currently unavailable from the stored match data.';
+    }
+    return `The leading bowler for ${ctx.bowlingTeam} in this innings is ${ctx.topBowler.name} with ${ctx.topBowler.wickets} wicket(s) for ${ctx.topBowler.runs} runs in ${ctx.topBowler.overs} overs (economy ${ctx.topBowler.economy}).`;
+  }
+
+  if (/\b(how many wickets|wickets? fallen|wickets? lost|total wickets|wickets?)\b/.test(q)) {
+    return `${ctx.wickets} wicket${ctx.wickets === 1 ? '' : 's'} ha${ctx.wickets === 1 ? 's' : 've'} fallen so far in innings ${ctx.currentInnings}. ${ctx.battingTeam} are currently ${ctx.score}/${ctx.wickets} after ${ctx.overs} overs.`;
+  }
+
+  if (/\b(run\s*rate|crr|scoring\s*rate)\b/.test(q)) {
+    return `The current run rate is ${ctx.runRate} runs per over (${ctx.battingTeam}: ${ctx.score}/${ctx.wickets} in ${ctx.overs} overs).`;
+  }
+
+  if (/\b(runs?\s*required|runs?\s*needed|how many runs.*need|target|chase)\b/.test(q)) {
+    if (ctx.currentInnings === 1 || ctx.target == null) {
+      return `Runs required is not applicable yet because this is the 1st innings (${ctx.battingTeam} are batting first at ${ctx.score}/${ctx.wickets} in ${ctx.overs} overs).`;
+    }
+    const rrr =
+      ctx.ballsRemaining > 0 ? ((ctx.runsRequired / ctx.ballsRemaining) * 6).toFixed(2) : '0.00';
+    return `${ctx.battingTeam} need ${ctx.runsRequired} more run${ctx.runsRequired === 1 ? '' : 's'} off ${ctx.ballsRemaining} ball${ctx.ballsRemaining === 1 ? '' : 's'} to reach the target of ${ctx.target} (RRR: ${rrr}).`;
+  }
+
+  if (/\b(who is bowling|current bowler|bowling now|bowler)\b/.test(q)) {
+    if (!ctx.currentBowler) {
+      return 'Current bowler information is unavailable from the stored match data.';
+    }
+    return `${ctx.currentBowler.name} is currently bowling for ${ctx.bowlingTeam} (${ctx.currentBowler.overs} overs, ${ctx.currentBowler.wickets} wicket(s), ${ctx.currentBowler.runs} runs conceded, economy ${ctx.currentBowler.economy}).`;
+  }
+
+  if (/\b(who is batting|current batter|at the crease|on strike|batsm[ae]n)\b/.test(q)) {
+    if (!ctx.currentBatters.length) {
+      return 'Current batter information is unavailable from the stored match data.';
+    }
+    const list = ctx.currentBatters
+      .map((b) => `${b.name}${b.onStrike ? '*' : ''} (${b.runs} off ${b.balls})`)
+      .join(' and ');
+    return `Currently at the crease for ${ctx.battingTeam}: ${list}.`;
+  }
+
+  if (/\b(last over|previous over|recent over|that over)\b/.test(q)) {
+    if (!ctx.lastOver) {
+      return 'No over data is available yet from the stored match data.';
+    }
+    return `Over ${ctx.lastOver.over} (bowled by ${ctx.lastOver.bowler}) produced ${ctx.lastOver.runs} run${ctx.lastOver.runs === 1 ? '' : 's'} and ${ctx.lastOver.wickets} wicket${ctx.lastOver.wickets === 1 ? '' : 's'}.`;
+  }
+
+  if (/\b(extra|wide|no[\s-]?ball|bye)\b/.test(q)) {
+    return `Total extras in innings ${ctx.currentInnings}: ${ctx.extras.total} (Wides: ${ctx.extras.wides}, No-balls: ${ctx.extras.noBalls}, Byes: ${ctx.extras.byes}, Leg-byes: ${ctx.extras.legByes}).`;
+  }
+
+  if (/\b(boundar|four|six|4s|6s)\b/.test(q)) {
+    return `${ctx.battingTeam} have hit ${ctx.fours} four${ctx.fours === 1 ? '' : 's'} and ${ctx.sixes} six${ctx.sixes === 1 ? '' : 'es'} so far in innings ${ctx.currentInnings}.`;
+  }
+
+  if (/\b(last ball|latest ball|last delivery|commentary)\b/.test(q)) {
+    if (!ctx.lastBall) {
+      return 'No delivery information is available yet.';
+    }
+    return `Last ball (${ctx.lastBall.over}): ${ctx.lastBall.commentary}`;
+  }
+
+  if (/\b(score|status|summary|what.*happening|how.*match|overs?)\b/.test(q)) {
+    const base = `${ctx.title}: ${ctx.battingTeam} are ${ctx.score}/${ctx.wickets} after ${ctx.overs} overs (CRR ${ctx.runRate}) in innings ${ctx.currentInnings}.`;
+    return ctx.result ? `${base} Result: ${ctx.result}.` : base;
+  }
+
+  return 'I can only answer using the stored match data, and that specific information is unavailable. Try asking about the top scorer, wickets fallen, current run rate, current bowler, extras, last over, or runs required.';
+}
+
+async function answerMatchQuestion(matchId, question) {
+  if (!question || typeof question !== 'string' || !question.trim()) {
+    return {
+      answer: 'Please provide a question about the match.',
+      source: 'validation',
+    };
+  }
+  const cleanQuestion = question.trim().slice(0, MAX_QUESTION_LENGTH);
+
+  const match = await Match.findOne({ matchId }).lean();
+  if (!match) {
+    return {
+      answer: `Match "${matchId}" was not found, so match data is unavailable.`,
+      source: 'not_found',
+    };
+  }
+
+  const balls = await Ball.find({ matchId }).sort({ seq: 1 }).lean();
+  const context = buildStructuredMatchContext(match, balls);
+
+  if (env.geminiApiKey) {
+    const prompt = [
+      'You are Krikbuzz Live AI Match Analyst.',
+      'STRICT RULES:',
+      '- Answer ONLY using the JSON match data provided below.',
+      '- NEVER invent or guess any player name, score, wicket, statistic, or external fact.',
+      '- If the JSON data cannot answer the question, reply clearly: "That information is unavailable in the stored match data."',
+      '- Keep the answer concise (1-3 sentences).',
+      '',
+      `MATCH DATA:\n${JSON.stringify(context)}`,
+      '',
+      `USER QUESTION: ${cleanQuestion}`,
+    ].join('\n');
+
+    const aiAnswer = await callGemini(prompt, {
+      maxOutputTokens: 160,
+      temperature: 0.1,
+    });
+
+    if (aiAnswer) {
+      return {
+        answer: aiAnswer,
+        source: 'gemini-grounded',
+      };
+    }
+  }
+
+  return {
+    answer: answerDeterministically(cleanQuestion, context),
+    source: 'deterministic-grounded',
+  };
+}
+
+async function moderateChatMessage(text, options = {}) {
+  const clean = String(text || '').trim().slice(0, MAX_CHAT_LENGTH);
+  if (!clean) {
+    return { allowed: false, reason: 'Message cannot be empty' };
+  }
+
+  // Always enforce deterministic profanity/abuse filter first
+  for (const pattern of BLOCKED_TERMS_PATTERNS) {
+    if (pattern.test(clean)) {
+      return {
+        allowed: false,
+        reason: 'Abusive or inappropriate language is not allowed in fan chat',
+      };
+    }
+  }
+
+  if (options.apiKeyOverride || env.geminiApiKey) {
+    const prompt = [
+      'You are a strict chat moderator for a live family-friendly cricket fan chat.',
+      'Evaluate if the following user message contains hate speech, abuse, profanity, harassment, threats, sexual content, or severe spam.',
+      'Sports banter like "What a six!" or "Terrible bowling!" is ALLOWED.',
+      'Respond with ONLY valid JSON: {"allowed": true} or {"allowed": false, "reason": "short reason"}.',
+      `Message: ${JSON.stringify(clean)}`,
+    ].join('\n');
+
+    const raw = await callGemini(prompt, {
+      maxOutputTokens: 60,
+      temperature: 0,
+      timeoutMs: Math.min(env.geminiTimeoutMs, 4000),
+      ...options,
+    });
+    if (raw) {
+      try {
+        const cleanedJson = raw.replace(/```json|```/g, '').trim();
+        const parsed = JSON.parse(cleanedJson);
+        if (parsed && typeof parsed.allowed === 'boolean') {
+          return {
+            allowed: parsed.allowed,
+            reason: parsed.allowed ? null : parsed.reason || 'Inappropriate content detected',
+          };
+        }
+      } catch {
+        logAIError('gemini_moderation_parse_error');
+      }
+    }
+  }
+
+  return { allowed: true, reason: null };
+}
+
+function buildDeterministicInningsSummary(innScorecard) {
+  const topBat = [...innScorecard.batting].sort((a, b) => b.runs - a.runs)[0];
+  const topBowl = [...innScorecard.bowling].sort(
+    (a, b) => b.wickets - a.wickets || a.runs - b.runs
+  )[0];
+
+  const highlights = [
+    topBat
+      ? `${topBat.name} top-scored with ${topBat.runs} runs off ${topBat.balls} balls (${topBat.fours} four${topBat.fours === 1 ? '' : 's'}, ${topBat.sixes} six${topBat.sixes === 1 ? '' : 'es'}).`
+      : `${innScorecard.battingTeam} reached ${innScorecard.runs}/${innScorecard.wickets} in ${innScorecard.oversDisplay} overs.`,
+    topBowl
+      ? `${topBowl.name} led the attack with ${topBowl.wickets} wicket(s) for ${topBowl.runs} runs in ${topBowl.overs} overs.`
+      : `${innScorecard.bowlingTeam} picked up ${innScorecard.wickets} wicket(s).`,
+    `Innings run rate was ${innScorecard.runRate} with ${innScorecard.fours} four${innScorecard.fours === 1 ? '' : 's'}, ${innScorecard.sixes} six${innScorecard.sixes === 1 ? '' : 'es'}, and ${innScorecard.extras.total} extra${innScorecard.extras.total === 1 ? '' : 's'}.`,
+  ];
+
+  const summary = `${innScorecard.battingTeam} finished innings ${innScorecard.innings} on ${innScorecard.runs}/${innScorecard.wickets} in ${innScorecard.oversDisplay} overs (RR ${innScorecard.runRate}).`;
+
+  return { summary, highlights, source: 'deterministic-grounded' };
+}
+
+async function generateAndStoreInningsSummary(match, inningsNumber) {
+  const existingSummary = (match.inningsSummaries || []).find((s) => s.innings === inningsNumber);
+  if (existingSummary) return existingSummary;
+
+  const balls = await Ball.find({ matchId: match.matchId }).sort({ seq: 1 }).lean();
+  const scorecard = computeMatchScorecard(match, balls);
+  const inn = scorecard.innings.find((i) => i.innings === inningsNumber);
+  if (!inn) return null;
+
+  let result = buildDeterministicInningsSummary(inn);
+
+  if (env.geminiApiKey) {
+    const prompt = [
+      'Create a concise cricket innings summary using ONLY the JSON data below.',
+      'Return valid JSON: {"summary": "1-2 sentences", "highlights": ["highlight 1", "highlight 2", "highlight 3"]}.',
+      'Do NOT invent any numbers, players, or facts.',
+      JSON.stringify({
+        innings: inn.innings,
+        battingTeam: inn.battingTeam,
+        bowlingTeam: inn.bowlingTeam,
+        runs: inn.runs,
+        wickets: inn.wickets,
+        overs: inn.oversDisplay,
+        runRate: inn.runRate,
+        fours: inn.fours,
+        sixes: inn.sixes,
+        extras: inn.extras.total,
+        topBatters: [...inn.batting].sort((a, b) => b.runs - a.runs).slice(0, 3),
+        topBowlers: [...inn.bowling]
+          .sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)
+          .slice(0, 3),
+      }),
+    ].join('\n');
+
+    const raw = await callGemini(prompt, {
+      maxOutputTokens: 220,
+      temperature: 0.2,
+    });
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
+        if (parsed?.summary && Array.isArray(parsed.highlights) && parsed.highlights.length >= 3) {
+          result = {
+            summary: parsed.summary,
+            highlights: parsed.highlights.slice(0, 3),
+            source: 'gemini-grounded',
+          };
+        }
+      } catch {
+        logAIError('gemini_summary_parse_error');
+      }
+    }
+  }
+
+  const record = {
+    innings: inningsNumber,
+    battingTeam: inn.battingTeam,
+    runs: inn.runs,
+    wickets: inn.wickets,
+    overs: inn.oversDisplay,
+    summary: result.summary,
+    highlights: result.highlights,
+    source: result.source,
+    generatedAt: new Date(),
+  };
+
+  await Match.updateOne(
+    { matchId: match.matchId },
+    {
+      $pull: { inningsSummaries: { innings: inningsNumber } },
+    }
+  );
+  await Match.updateOne(
+    { matchId: match.matchId },
+    {
+      $push: { inningsSummaries: record },
+    }
+  );
+
+  return record;
+}
+
+module.exports = {
+  MAX_QUESTION_LENGTH,
+  MAX_CHAT_LENGTH,
+  getAIStatus,
+  resetAIMetrics,
+  callGemini,
+  generateBallCommentary,
+  answerMatchQuestion,
+  moderateChatMessage,
+  generateAndStoreInningsSummary,
+  buildStructuredMatchContext,
+};

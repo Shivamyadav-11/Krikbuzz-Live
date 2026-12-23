@@ -1,0 +1,434 @@
+const Match = require('../models/Match');
+const Ball = require('../models/Ball');
+const Prediction = require('../models/Prediction');
+const env = require('../config/env');
+const { DEMO_MATCH_CONFIG, SECONDARY_MATCH_CONFIG } = require('./matchData');
+const { deriveNextDeliveryContext, buildDeliveryFromOutcome } = require('./scoringEngine');
+
+class MatchSimulator {
+  constructor() {
+    this.timers = new Map(); // matchId -> interval handle
+    this.inFlight = new Set(); // prevent overlapping writes per matchId
+    this.hooks = {
+      onBall: null, // (ballObj, matchObj, meta) => void
+      onOverComplete: null, // async (matchId, innings, over) => void
+      onInningsEnd: null, // async (matchObj, innings) => void
+      onMatchStatus: null, // (matchObj) => void
+      onMatchReset: null, // (matchId) => void
+      enhanceCommentary: null, // async (ballDoc, context) => string | null (non-blocking)
+    };
+  }
+
+  registerHooks(hooks = {}) {
+    this.hooks = { ...this.hooks, ...hooks };
+  }
+
+  buildSeedDoc(cfg, active = false) {
+    return {
+      matchId: cfg.matchId,
+      title: cfg.title,
+      format: cfg.format,
+      venue: cfg.venue,
+      teams: {
+        teamA: cfg.teamA.name,
+        teamB: cfg.teamB.name,
+        teamAShort: cfg.teamA.short,
+        teamBShort: cfg.teamB.short,
+        batting: cfg.teamA.name,
+        bowling: cfg.teamB.name,
+      },
+      status: active ? 'LIVE' : 'UPCOMING',
+      currentInnings: 1,
+      currentOver: 1,
+      currentBall: 0,
+      score: 0,
+      wickets: 0,
+      target: null,
+      simulatorActive: active,
+      inningsSummaries: [],
+      metadata: {
+        maxOvers: cfg.maxOvers || 20,
+        oversDisplay: '0.0',
+        runRate: 0,
+        lastSeq: 0,
+        lastCommentary: '',
+        lineups: {
+          teamA: cfg.teamA,
+          teamB: cfg.teamB,
+        },
+      },
+    };
+  }
+
+  async ensureDefaultMatches() {
+    let demo = await Match.findOne({ matchId: DEMO_MATCH_CONFIG.matchId });
+    if (!demo) {
+      demo = await Match.create(this.buildSeedDoc(DEMO_MATCH_CONFIG, true));
+      console.log('[SIM] Created persistent demo match (matchId: "demo")');
+    } else {
+      // Preserve persisted score/seq across restarts; ensure lineups exist
+      const patch = {};
+      if (!demo.metadata?.lineups) {
+        patch.metadata = {
+          ...(demo.metadata || {}),
+          maxOvers: demo.metadata?.maxOvers || DEMO_MATCH_CONFIG.maxOvers,
+          lineups: {
+            teamA: DEMO_MATCH_CONFIG.teamA,
+            teamB: DEMO_MATCH_CONFIG.teamB,
+          },
+        };
+      }
+      if (demo.status === 'PAUSED') {
+        // Respect explicit admin pause across restarts? Only set active if not paused
+        console.log('[SIM] Loaded existing demo match (currently PAUSED)');
+      } else {
+        patch.simulatorActive = true;
+        console.log(
+          `[SIM] Resumed existing demo match at ${demo.score}/${demo.wickets} (${demo.metadata?.oversDisplay || '0.0'} ov)`
+        );
+      }
+      if (Object.keys(patch).length > 0) {
+        await Match.updateOne({ matchId: demo.matchId }, { $set: patch });
+        demo = await Match.findOne({ matchId: demo.matchId });
+      }
+    }
+
+    const secondary = await Match.findOne({ matchId: SECONDARY_MATCH_CONFIG.matchId });
+    if (!secondary) {
+      await Match.create(this.buildSeedDoc(SECONDARY_MATCH_CONFIG, false));
+      console.log(`[SIM] Created featured match (matchId: "${SECONDARY_MATCH_CONFIG.matchId}")`);
+    }
+
+    return demo;
+  }
+
+  async init() {
+    const demo = await this.ensureDefaultMatches();
+    if (env.simulatorEnabled && demo.simulatorActive !== false && demo.status !== 'PAUSED') {
+      this.startLoop('demo', env.simulatorIntervalMs);
+    }
+  }
+
+  isRunning(matchId) {
+    return this.timers.has(matchId);
+  }
+
+  startLoop(matchId, intervalMs = env.simulatorIntervalMs) {
+    if (this.timers.has(matchId)) {
+      return false; // Prevent duplicate loops
+    }
+    const safeInterval = Math.max(1000, Number(intervalMs) || 3000);
+    const handle = setInterval(() => {
+      this.simulateBall(matchId).catch((err) => {
+        console.error(`[SIM] Tick error for ${matchId}:`, err.message);
+      });
+    }, safeInterval);
+    this.timers.set(matchId, handle);
+    console.log(`[SIM] Started live loop for "${matchId}" every ${safeInterval}ms`);
+    return true;
+  }
+
+  stopLoop(matchId) {
+    const handle = this.timers.get(matchId);
+    if (!handle) return false;
+    clearInterval(handle);
+    this.timers.delete(matchId);
+    console.log(`[SIM] Stopped live loop for "${matchId}"`);
+    return true;
+  }
+
+  stopAll() {
+    for (const matchId of Array.from(this.timers.keys())) {
+      this.stopLoop(matchId);
+    }
+  }
+
+  async archiveAndRollDemo(match) {
+    const archiveId = `demo-archive-${Date.now()}`;
+    const lastBall = await Ball.findOne({ matchId: 'demo' }).sort({ seq: -1 }).lean();
+    const lastSeq = Math.max(match.metadata?.lastSeq || 0, lastBall?.seq || 0);
+
+    await Ball.updateMany({ matchId: 'demo' }, { $set: { matchId: archiveId } });
+    await Match.updateOne(
+      { matchId: 'demo' },
+      {
+        $set: {
+          status: 'LIVE',
+          currentInnings: 1,
+          currentOver: 1,
+          currentBall: 0,
+          score: 0,
+          wickets: 0,
+          target: null,
+          simulatorActive: true,
+          inningsSummaries: [],
+          'teams.batting': match.teams.teamA,
+          'teams.bowling': match.teams.teamB,
+          'metadata.oversDisplay': '0.0',
+          'metadata.runRate': 0,
+          'metadata.result': null,
+          'metadata.lastSeq': lastSeq,
+          'metadata.cycle': (match.metadata?.cycle || 1) + 1,
+          'metadata.lastCommentary': 'New demo match underway!',
+        },
+      }
+    );
+    await Prediction.deleteMany({ matchId: 'demo', status: 'PENDING' });
+    if (this.hooks.onMatchReset) {
+      this.hooks.onMatchReset('demo');
+    }
+    console.log(`[SIM] Demo match completed and rolled into new cycle (archived as ${archiveId})`);
+  }
+
+  async simulateBall(matchId = 'demo', forcedOutcome = null) {
+    if (this.inFlight.has(matchId)) {
+      return null;
+    }
+    this.inFlight.add(matchId);
+
+    try {
+      const match = await Match.findOne({ matchId }).lean();
+      if (!match) {
+        return null;
+      }
+
+      if (match.status === 'COMPLETED' && !forcedOutcome) {
+        if (matchId === 'demo') {
+          await this.archiveAndRollDemo(match);
+        } else {
+          this.stopLoop(matchId);
+        }
+        return null;
+      }
+
+      const existingBalls = await Ball.find({ matchId })
+        .sort({ seq: 1 })
+        .select({
+          seq: 1,
+          innings: 1,
+          over: 1,
+          ball: 1,
+          batsman: 1,
+          nonStriker: 1,
+          bowler: 1,
+          runs: 1,
+          totalBallRuns: 1,
+          wickets: 1,
+          dismissedPlayer: 1,
+          extras: 1,
+          isLegal: 1,
+        })
+        .lean();
+      const context = {
+        ...deriveNextDeliveryContext(match, existingBalls),
+        matchId,
+      };
+
+      // Guarantee monotonically incrementing sequence even after a demo rollover
+      const minNextSeq = (match.metadata?.lastSeq || 0) + 1;
+      if (context.nextSeq < minNextSeq) {
+        context.nextSeq = minNextSeq;
+      }
+
+      // If previous delivery completed innings 1, switch match to innings 2 before bowling
+      if (context.matchCompleted) {
+        await Match.updateOne(
+          { matchId },
+          {
+            $set: {
+              status: 'COMPLETED',
+              'metadata.result': context.resultText,
+            },
+          }
+        );
+        return null;
+      }
+
+      const { ball, meta } = buildDeliveryFromOutcome(context, forcedOutcome);
+
+      // Persist ball FIRST before broadcasting (strict reliability rule)
+      const savedDoc = await Ball.create(ball);
+      const savedBall = savedDoc.toObject();
+
+      const nextStatus = meta.matchEnded
+        ? 'COMPLETED'
+        : meta.inningsEnded && ball.innings === 1
+          ? 'LIVE'
+          : 'LIVE';
+
+      const resultText = meta.matchEnded
+        ? meta.newTotalRuns >= (context.target || Infinity)
+          ? `${context.battingTeam} won by ${10 - meta.newTotalWickets} wickets`
+          : meta.newTotalRuns === context.target - 1
+            ? 'Match tied!'
+            : `${context.bowlingTeam} won by ${context.target - 1 - meta.newTotalRuns} runs`
+        : null;
+
+      const updateFields = {
+        status: nextStatus,
+        currentInnings: ball.innings,
+        currentOver: meta.overCompleted ? ball.over + 1 : ball.over,
+        currentBall: meta.overCompleted ? 0 : ball.ball,
+        score: meta.newTotalRuns,
+        wickets: meta.newTotalWickets,
+        target: context.target || null,
+        'teams.batting': context.battingTeam,
+        'teams.bowling': context.bowlingTeam,
+        'metadata.oversDisplay': meta.newOversDisplay,
+        'metadata.runRate': meta.newRunRate,
+        'metadata.lastCommentary': savedBall.commentary,
+        'metadata.lastSeq': savedBall.seq,
+      };
+      if (resultText) {
+        updateFields['metadata.result'] = resultText;
+      }
+
+      const updatedMatch = await Match.findOneAndUpdate(
+        { matchId },
+        { $set: updateFields },
+        { new: true }
+      ).lean();
+
+      const eventPayload = {
+        type: 'ball',
+        seq: savedBall.seq,
+        matchId: savedBall.matchId,
+        innings: savedBall.innings,
+        over: savedBall.over,
+        ball: savedBall.ball,
+        displayOver: savedBall.displayOver,
+        batsman: savedBall.batsman,
+        nonStriker: savedBall.nonStriker,
+        bowler: savedBall.bowler,
+        runs: savedBall.runs,
+        totalBallRuns: savedBall.totalBallRuns,
+        wickets: savedBall.wickets,
+        isWicket: savedBall.wickets > 0,
+        wicketType: savedBall.wicketType,
+        dismissedPlayer: savedBall.dismissedPlayer,
+        extras: savedBall.extras,
+        isLegal: savedBall.isLegal,
+        commentary: savedBall.commentary,
+        aiEnhanced: false,
+        timestamp: savedBall.timestamp,
+        totalRuns: meta.newTotalRuns,
+        totalWickets: meta.newTotalWickets,
+        overs: meta.newOversDisplay,
+        oversDisplay: meta.newOversDisplay,
+        runRate: meta.newRunRate,
+      };
+
+      // Broadcast IMMEDIATELY so AI commentary never blocks live feed
+      if (this.hooks.onBall) {
+        this.hooks.onBall(eventPayload, updatedMatch, meta);
+      }
+
+      // Score predictions asynchronously when an over completes
+      if (meta.overCompleted && this.hooks.onOverComplete) {
+        this.hooks
+          .onOverComplete(matchId, savedBall.innings, meta.completedOverNumber)
+          .catch((err) => console.error('[SIM] Over scoring error:', err.message));
+      }
+
+      // Generate AI innings summary asynchronously when innings ends
+      if (meta.inningsEnded && this.hooks.onInningsEnd) {
+        this.hooks
+          .onInningsEnd(updatedMatch, savedBall.innings)
+          .catch((err) => console.error('[SIM] Innings summary error:', err.message));
+      }
+
+      // Enhance commentary with Gemini asynchronously (never blocks scoreboard)
+      if (this.hooks.enhanceCommentary) {
+        this.hooks
+          .enhanceCommentary(savedBall, {
+            battingTeam: context.battingTeam,
+            bowlingTeam: context.bowlingTeam,
+            totalRuns: meta.newTotalRuns,
+            totalWickets: meta.newTotalWickets,
+            oversDisplay: meta.newOversDisplay,
+          })
+          .then(async (aiLine) => {
+            if (!aiLine) return;
+            await Ball.updateOne(
+              { _id: savedDoc._id },
+              { $set: { commentary: aiLine, aiEnhanced: true } }
+            );
+            await Match.updateOne(
+              { matchId, 'metadata.lastSeq': savedBall.seq },
+              { $set: { 'metadata.lastCommentary': aiLine } }
+            );
+          })
+          .catch(() => {});
+      }
+
+      return { ball: eventPayload, match: updatedMatch };
+    } finally {
+      this.inFlight.delete(matchId);
+    }
+  }
+
+  async setMatchActive(matchId, active) {
+    const status = active ? 'LIVE' : 'PAUSED';
+    const match = await Match.findOneAndUpdate(
+      { matchId },
+      { $set: { simulatorActive: active, status } },
+      { new: true }
+    ).lean();
+    if (!match) return null;
+
+    if (active) {
+      this.startLoop(matchId, env.simulatorIntervalMs);
+    } else {
+      this.stopLoop(matchId);
+    }
+    if (this.hooks.onMatchStatus) {
+      this.hooks.onMatchStatus(match);
+    }
+    return match;
+  }
+
+  async resetMatch(matchId) {
+    const match = await Match.findOne({ matchId }).lean();
+    if (!match) return null;
+
+    const lastBall = await Ball.findOne({ matchId }).sort({ seq: -1 }).lean();
+    const lastSeq = Math.max(match.metadata?.lastSeq || 0, lastBall?.seq || 0);
+
+    await Ball.deleteMany({ matchId });
+    await Prediction.deleteMany({ matchId });
+
+    const updated = await Match.findOneAndUpdate(
+      { matchId },
+      {
+        $set: {
+          status: match.simulatorActive ? 'LIVE' : 'UPCOMING',
+          currentInnings: 1,
+          currentOver: 1,
+          currentBall: 0,
+          score: 0,
+          wickets: 0,
+          target: null,
+          inningsSummaries: [],
+          'teams.batting': match.teams.teamA,
+          'teams.bowling': match.teams.teamB,
+          'metadata.oversDisplay': '0.0',
+          'metadata.runRate': 0,
+          'metadata.result': null,
+          'metadata.lastSeq': lastSeq,
+          'metadata.lastCommentary': 'Match reset by admin.',
+        },
+      },
+      { new: true }
+    ).lean();
+
+    if (this.hooks.onMatchReset) {
+      this.hooks.onMatchReset(matchId);
+    }
+    if (this.hooks.onMatchStatus) {
+      this.hooks.onMatchStatus(updated);
+    }
+    return updated;
+  }
+}
+
+module.exports = new MatchSimulator();

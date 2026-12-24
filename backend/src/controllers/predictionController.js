@@ -1,4 +1,6 @@
+const Match = require('../models/Match');
 const {
+  getOpenPredictionWindow,
   submitPrediction,
   getUserPredictions,
   getLeaderboard,
@@ -23,8 +25,12 @@ async function createPrediction(req, res, next) {
 
 async function listMyPredictions(req, res, next) {
   try {
-    const predictions = await getUserPredictions(req.user._id, req.params.id);
-    return res.status(200).json({ predictions });
+    const [predictions, match] = await Promise.all([
+      getUserPredictions(req.user._id, req.params.id),
+      Match.findOne({ matchId: req.params.id }).lean(),
+    ]);
+    const openWindow = match ? await getOpenPredictionWindow(match) : null;
+    return res.status(200).json({ predictions, openWindow });
   } catch (err) {
     return next(err);
   }

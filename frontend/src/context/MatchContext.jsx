@@ -161,6 +161,16 @@ export function MatchProvider({ children }) {
             currentInnings: incoming.innings ?? prev.currentInnings,
             currentOver: incoming.over ?? prev.currentOver,
             currentBall: incoming.ball ?? prev.currentBall,
+            lockedOver: {
+              cycle: incomingCycle,
+              innings: incoming.innings ?? prev.lockedOver?.innings ?? prev.currentInnings ?? 1,
+              over: Math.max(
+                cycleChanged || (incoming.innings && incoming.innings !== prev.lockedOver?.innings)
+                  ? 0
+                  : Number(prev.lockedOver?.over || 0),
+                Number(incoming.over || 0)
+              ),
+            },
             metadata: {
               ...(prev.metadata || {}),
               cycle: incomingCycle,

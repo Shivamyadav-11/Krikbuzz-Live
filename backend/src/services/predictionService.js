@@ -25,6 +25,54 @@ function calculatePredictionPoints(predictedBucket, actualRuns) {
   return 0;
 }
 
+/**
+ * Determine the single currently open over (next over that has not started/locked).
+ * Returns null when match is completed or all overs in the current innings are locked.
+ */
+async function getOpenPredictionWindow(match) {
+  if (!match || match.status === 'COMPLETED') {
+    return null;
+  }
+  const currentCycle = match.cycle || match.metadata?.cycle || 1;
+  const currentInnings = match.currentInnings || 1;
+  const maxOvers = Number(match.metadata?.maxOvers) || 20;
+
+  // Check atomic lockedOver marker on Match (scoped to current cycle & innings)
+  let lockedOverNum = 0;
+  if (
+    match.lockedOver &&
+    Number(match.lockedOver.cycle || 1) === currentCycle &&
+    Number(match.lockedOver.innings || 1) === currentInnings
+  ) {
+    lockedOverNum = Math.max(0, Number(match.lockedOver.over || 0));
+  }
+
+  // Also check persisted balls in case of legacy docs before lockedOver existed
+  const latestBall = await Ball.findOne({
+    ...Ball.buildCycleFilter(match.matchId, currentCycle),
+    innings: currentInnings,
+  })
+    .sort({ over: -1 })
+    .select({ over: 1 })
+    .lean();
+  const ballLockedOver = latestBall ? Number(latestBall.over) : 0;
+
+  const effectiveLockedOver = Math.max(lockedOverNum, ballLockedOver);
+  const nextOpenOver = effectiveLockedOver + 1;
+
+  if (nextOpenOver > maxOvers) {
+    return null;
+  }
+
+  return {
+    cycle: currentCycle,
+    innings: currentInnings,
+    over: nextOpenOver,
+    lockedOver: effectiveLockedOver,
+    maxOvers,
+  };
+}
+
 async function submitPrediction({ userId, matchId, innings, over, bucket }) {
   if (!VALID_BUCKETS.includes(bucket)) {
     throw new AppError(400, `Invalid bucket. Must be one of: ${VALID_BUCKETS.join(', ')}`);
@@ -52,66 +100,88 @@ async function submitPrediction({ userId, matchId, innings, over, bucket }) {
     throw new AppError(409, 'Predictions are closed because the match has completed');
   }
 
-  if (innNum < match.currentInnings) {
-    throw new AppError(409, `Innings ${innNum} has already ended; predictions are locked`);
+  const openWindow = await getOpenPredictionWindow(match);
+  if (!openWindow) {
+    throw new AppError(409, 'No upcoming over is currently open for predictions');
   }
 
-  // Lock prediction if any delivery from that innings/over has already been bowled in the CURRENT cycle
-  const currentCycle = match.cycle || match.metadata?.cycle || 1;
-  const startedBall = await Ball.exists({
-    ...Ball.buildCycleFilter(matchId, currentCycle),
-    innings: innNum,
-    over: overNum,
-  });
-  if (startedBall) {
+  if (innNum !== openWindow.innings) {
     throw new AppError(
       409,
-      `Over ${overNum} of innings ${innNum} has already started; predictions are locked`
+      `Only Innings ${openWindow.innings}, Over ${openWindow.over} is currently open for predictions`
+    );
+  }
+
+  if (overNum < openWindow.over) {
+    throw new AppError(
+      409,
+      `Over ${overNum} of innings ${innNum} is already locked or started`
+    );
+  }
+
+  if (overNum > openWindow.over) {
+    throw new AppError(
+      409,
+      `Too early: only the next unstarted over (Over ${openWindow.over}) is open for predictions`
     );
   }
 
   const duplicate = await Prediction.findOne({
     userId,
     matchId,
+    cycle: openWindow.cycle,
     innings: innNum,
     over: overNum,
-  });
+  }).lean();
   if (duplicate) {
     throw new AppError(
       409,
-      `You have already submitted a prediction for innings ${innNum}, over ${overNum}`
+      `You have already submitted a prediction for cycle ${openWindow.cycle}, innings ${innNum}, over ${overNum}`
     );
   }
 
-  const prediction = await Prediction.create({
-    userId,
-    matchId,
-    innings: innNum,
-    over: overNum,
-    bucket,
-    points: 0,
-    status: 'PENDING',
-  });
-
-  return prediction.toObject();
+  try {
+    const prediction = await Prediction.create({
+      userId,
+      matchId,
+      cycle: openWindow.cycle,
+      innings: innNum,
+      over: overNum,
+      bucket,
+      points: 0,
+      status: 'PENDING',
+    });
+    return prediction.toObject();
+  } catch (err) {
+    if (err && err.code === 11000) {
+      throw new AppError(
+        409,
+        `You have already submitted a prediction for cycle ${openWindow.cycle}, innings ${innNum}, over ${overNum}`
+      );
+    }
+    throw err;
+  }
 }
 
-async function scoreOverPredictions(matchId, innings, over) {
-  const pending = await Prediction.find({
-    matchId,
-    innings,
-    over,
-    status: 'PENDING',
-  }).lean();
+async function scoreOverPredictions(matchId, innings, over, cycleOverride = null) {
+  let targetCycle = cycleOverride;
+  if (targetCycle == null) {
+    const match = await Match.findOne({ matchId }).select({ cycle: 1, metadata: 1 }).lean();
+    targetCycle = match?.cycle || match?.metadata?.cycle || 1;
+  }
 
+  const pendingFilter =
+    targetCycle === 1
+      ? { matchId, innings, over, status: 'PENDING', $or: [{ cycle: 1 }, { cycle: { $exists: false } }] }
+      : { matchId, cycle: targetCycle, innings, over, status: 'PENDING' };
+
+  const pending = await Prediction.find(pendingFilter).lean();
   if (pending.length === 0) {
     return { scoredCount: 0, actualRuns: null, leaderboard: null };
   }
 
-  const match = await Match.findOne({ matchId }).select({ cycle: 1, metadata: 1 }).lean();
-  const currentCycle = match?.cycle || match?.metadata?.cycle || 1;
   const overBalls = await Ball.find({
-    ...Ball.buildCycleFilter(matchId, currentCycle),
+    ...Ball.buildCycleFilter(matchId, targetCycle),
     innings,
     over,
   }).lean();
@@ -140,9 +210,58 @@ async function scoreOverPredictions(matchId, innings, over) {
   return { scoredCount, actualRuns, leaderboard };
 }
 
+/**
+ * Rescore any missed PENDING predictions on server startup (e.g. crash before over scoring ran).
+ */
+async function rescorePendingPredictions() {
+  const groups = await Prediction.aggregate([
+    { $match: { status: 'PENDING' } },
+    {
+      $group: {
+        _id: {
+          matchId: '$matchId',
+          cycle: { $ifNull: ['$cycle', 1] },
+          innings: '$innings',
+          over: '$over',
+        },
+      },
+    },
+  ]);
+
+  let totalScored = 0;
+  for (const g of groups) {
+    const { matchId, cycle, innings, over } = g._id;
+    const cycleFilter = Ball.buildCycleFilter(matchId, cycle);
+
+    // Check if the over completed (6 legal balls) OR a later over/innings/cycle started
+    const legalBallsInOver = await Ball.countDocuments({
+      ...cycleFilter,
+      innings,
+      over,
+      isLegal: true,
+    });
+    const laterBallExists = await Ball.exists({
+      ...cycleFilter,
+      $or: [{ innings: { $gt: innings } }, { innings, over: { $gt: over } }],
+    });
+    const match = await Match.findOne({ matchId }).select({ cycle: 1, status: 1 }).lean();
+    const cycleEnded = match && ((match.cycle || 1) > cycle || match.status === 'COMPLETED');
+
+    if (legalBallsInOver >= 6 || laterBallExists || cycleEnded) {
+      const res = await scoreOverPredictions(matchId, innings, over, cycle);
+      totalScored += res.scoredCount;
+    }
+  }
+
+  if (totalScored > 0) {
+    console.log(`[PREDICTIONS] Rescored ${totalScored} missed PENDING prediction(s) on startup`);
+  }
+  return totalScored;
+}
+
 async function getUserPredictions(userId, matchId) {
   return Prediction.find({ userId, matchId })
-    .sort({ innings: -1, over: -1 })
+    .sort({ cycle: -1, innings: -1, over: -1 })
     .lean();
 }
 
@@ -207,8 +326,10 @@ module.exports = {
   VALID_BUCKETS,
   getBucketForRuns,
   calculatePredictionPoints,
+  getOpenPredictionWindow,
   submitPrediction,
   scoreOverPredictions,
+  rescorePendingPredictions,
   getUserPredictions,
   getLeaderboard,
 };

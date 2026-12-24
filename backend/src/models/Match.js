@@ -73,6 +73,11 @@ const matchSchema = new mongoose.Schema(
       min: 0,
       max: 6,
     },
+    lockedOver: {
+      cycle: { type: Number, default: 1 },
+      innings: { type: Number, default: 1 },
+      over: { type: Number, default: 0 },
+    },
     score: {
       type: Number,
       default: 0,

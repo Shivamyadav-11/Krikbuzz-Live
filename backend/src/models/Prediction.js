@@ -11,6 +11,12 @@ const predictionSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    cycle: {
+      type: Number,
+      required: true,
+      default: 1,
+      min: 1,
+    },
     innings: {
       type: Number,
       required: true,
@@ -55,7 +61,10 @@ const predictionSchema = new mongoose.Schema(
   }
 );
 
-predictionSchema.index({ userId: 1, matchId: 1, innings: 1, over: 1 }, { unique: true });
-predictionSchema.index({ matchId: 1, innings: 1, over: 1, status: 1 });
+predictionSchema.index(
+  { userId: 1, matchId: 1, cycle: 1, innings: 1, over: 1 },
+  { unique: true }
+);
+predictionSchema.index({ matchId: 1, cycle: 1, innings: 1, over: 1, status: 1 });
 
 module.exports = mongoose.model('Prediction', predictionSchema);

@@ -18,7 +18,7 @@ const {
 } = require('./sockets/wsServer');
 const simulator = require('./services/simulator');
 const fixtureSyncService = require('./services/fixtureSyncService');
-const { scoreOverPredictions } = require('./services/predictionService');
+const { scoreOverPredictions, rescorePendingPredictions } = require('./services/predictionService');
 const {
   generateBallCommentary,
   generateWinProbabilityInsight,
@@ -71,6 +71,7 @@ async function startServer() {
   });
 
   await simulator.init();
+  await rescorePendingPredictions();
 
   fixtureSyncService.registerHooks({
     onFixtureUpdate: (fixtureObj) => {

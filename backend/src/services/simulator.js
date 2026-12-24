@@ -193,6 +193,7 @@ class MatchSimulator {
           currentInnings: 1,
           currentOver: 1,
           currentBall: 0,
+          lockedOver: { cycle: nextCycle, innings: 1, over: 0 },
           score: 0,
           wickets: 0,
           target: null,
@@ -295,6 +296,28 @@ class MatchSimulator {
       const { ball, meta } = buildDeliveryFromOutcome(context, forcedOutcome);
       ball.cycle = currentCycle;
 
+      // Atomically lock this over on Match BEFORE saving the first ball (race-safe prediction lock)
+      await Match.updateOne(
+        {
+          matchId,
+          $or: [
+            { lockedOver: { $exists: false } },
+            { 'lockedOver.cycle': { $lt: currentCycle } },
+            { 'lockedOver.cycle': currentCycle, 'lockedOver.innings': { $lt: ball.innings } },
+            {
+              'lockedOver.cycle': currentCycle,
+              'lockedOver.innings': ball.innings,
+              'lockedOver.over': { $lt: ball.over },
+            },
+          ],
+        },
+        {
+          $set: {
+            lockedOver: { cycle: currentCycle, innings: ball.innings, over: ball.over },
+          },
+        }
+      );
+
       // Persist ball FIRST before broadcasting (strict reliability rule)
       const savedDoc = await Ball.create(ball);
       const savedBall = savedDoc.toObject();
@@ -318,6 +341,7 @@ class MatchSimulator {
         currentInnings: ball.innings,
         currentOver: meta.overCompleted ? ball.over + 1 : ball.over,
         currentBall: meta.overCompleted ? 0 : ball.ball,
+        lockedOver: { cycle: currentCycle, innings: ball.innings, over: ball.over },
         score: meta.newTotalRuns,
         wickets: meta.newTotalWickets,
         target: context.target || null,
@@ -505,6 +529,7 @@ class MatchSimulator {
           currentInnings: 1,
           currentOver: 1,
           currentBall: 0,
+          lockedOver: { cycle: match.cycle || match.metadata?.cycle || 1, innings: 1, over: 0 },
           score: 0,
           wickets: 0,
           target: null,

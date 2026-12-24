@@ -28,23 +28,29 @@ export default function PredictionsPage() {
     if (id && id !== activeMatchId) setActiveMatchId(id);
   }, [id, activeMatchId, setActiveMatchId]);
 
+  const currentCycle = match?.cycle || match?.metadata?.cycle || 1;
   const currentInnings = match?.currentInnings || 1;
   const maxOvers = match?.metadata?.maxOvers || 20;
 
-  // Next unlocked over in current innings (any over without a recorded ball yet)
-  const startedOvers = new Set(
-    balls.filter((b) => b.innings === currentInnings).map((b) => Number(b.over))
-  );
-  let nextOpenOver = 1;
-  while (startedOvers.has(nextOpenOver) && nextOpenOver <= maxOvers) {
-    nextOpenOver += 1;
-  }
+  // Determine atomic locked over from Match state OR recorded current-cycle balls
+  const matchLockedOver =
+    match?.lockedOver &&
+    Number(match.lockedOver.cycle || 1) === currentCycle &&
+    Number(match.lockedOver.innings || 1) === currentInnings
+      ? Number(match.lockedOver.over || 0)
+      : 0;
+  const ballLockedOver = balls
+    .filter((b) => b.innings === currentInnings && Number(b.cycle || 1) === currentCycle)
+    .reduce((max, b) => Math.max(max, Number(b.over || 0)), 0);
+  const lockedOver = Math.max(matchLockedOver, ballLockedOver);
+  // ONLY the single next unstarted over is open!
+  const nextOpenOver = lockedOver + 1;
 
   useEffect(() => {
-    if (targetOver == null || startedOvers.has(targetOver) || targetOver < nextOpenOver) {
-      setTargetOver(Math.min(maxOvers, nextOpenOver));
+    if (nextOpenOver <= maxOvers) {
+      setTargetOver(nextOpenOver);
     }
-  }, [nextOpenOver, maxOvers, currentInnings]);
+  }, [nextOpenOver, maxOvers, currentInnings, currentCycle]);
 
   const loadPredictions = useCallback(async () => {
     if (!isAuthenticated) {
@@ -93,10 +99,13 @@ export default function PredictionsPage() {
     }
   };
 
-  const openOvers = [];
-  for (let ov = nextOpenOver; ov <= Math.min(maxOvers, nextOpenOver + 4); ov += 1) {
-    openOvers.push(ov);
-  }
+  const openOvers = nextOpenOver <= maxOvers ? [nextOpenOver] : [];
+  const alreadyPredictedOpenOver = predictions.some(
+    (p) =>
+      Number(p.cycle || 1) === currentCycle &&
+      p.innings === currentInnings &&
+      p.over === nextOpenOver
+  );
 
   return (
     <div className="space-y-6">
@@ -159,31 +168,36 @@ export default function PredictionsPage() {
           ) : (
             <form onSubmit={handleSubmit} className="mt-5 space-y-5">
               <div>
-                <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Select Upcoming Over (Unlocked)
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  {openOvers.map((ov) => {
-                    const alreadyPredicted = predictions.some(
-                      (p) => p.innings === currentInnings && p.over === ov
-                    );
-                    return (
-                      <button
-                        key={ov}
-                        type="button"
-                        onClick={() => setTargetOver(ov)}
-                        className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
-                          Number(targetOver) === ov
-                            ? 'border-live-bright bg-live-bright text-navy-950'
-                            : alreadyPredicted
-                              ? 'border-sky-500/40 bg-sky-500/10 text-sky-300'
-                              : 'border-navy-600 bg-navy-950/60 text-slate-200 hover:border-navy-400'
-                        }`}
-                      >
-                        Over {ov} {alreadyPredicted ? '✓' : ''}
-                      </button>
-                    );
-                  })}
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Currently Open Over (Cycle {currentCycle})
+                  </label>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                    <Lock className="h-3 w-3" />
+                    Locks before first ball of Over {nextOpenOver}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {lockedOver > 0 && (
+                    <span className="rounded-xl border border-navy-700 bg-navy-950/60 px-3 py-2 text-xs text-slate-400">
+                      <Lock className="mr-1 inline h-3 w-3" />
+                      Over {lockedOver} Locked
+                    </span>
+                  )}
+                  {openOvers.map((ov) => (
+                    <button
+                      key={ov}
+                      type="button"
+                      onClick={() => setTargetOver(ov)}
+                      className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                        alreadyPredictedOpenOver
+                          ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                          : 'border-live-bright bg-live-bright text-navy-950'
+                      }`}
+                    >
+                      Over {ov} {alreadyPredictedOpenOver ? '— Submitted ✓' : '— OPEN'}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -273,7 +287,7 @@ export default function PredictionsPage() {
                 >
                   <div>
                     <div className="font-semibold text-white">
-                      Inn {p.innings} • Over {p.over}
+                      Cycle {p.cycle || 1} • Inn {p.innings} • Over {p.over}
                     </div>
                     <div className="text-slate-400">
                       Picked <strong className="text-slate-200">{p.bucket}</strong>

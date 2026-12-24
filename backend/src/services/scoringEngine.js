@@ -504,6 +504,11 @@ function computeMatchScorecard(match, allBalls = []) {
 
   const currentInn = innings.find((i) => i.innings === (match.currentInnings || 1)) || innings[innings.length - 1];
 
+  const currentCycle = Number(match.cycle || match.metadata?.cycle || 1);
+  const currentCycleSummaries = (match.inningsSummaries || [])
+    .filter((s) => Number(s.cycle || 1) === currentCycle)
+    .sort((a, b) => a.innings - b.innings);
+
   return {
     matchId: match.matchId,
     match: {
@@ -517,7 +522,7 @@ function computeMatchScorecard(match, allBalls = []) {
       },
     },
     innings,
-    inningsSummaries: match.inningsSummaries || [],
+    inningsSummaries: currentCycleSummaries,
   };
 }
 

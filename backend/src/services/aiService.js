@@ -1561,6 +1561,85 @@ async function moderateChatMessage(text, options = {}) {
   return { allowed: true, reason: null };
 }
 
+function buildInningsSummaryValidationContext(match, inn) {
+  return {
+    title: match?.title || '',
+    venue: match?.venue || '',
+    format: match?.format || '',
+    battingTeam: inn.battingTeam,
+    bowlingTeam: inn.bowlingTeam,
+    score: inn.runs,
+    wickets: inn.wickets,
+    overs: inn.oversDisplay,
+    runRate: inn.runRate,
+    extras: inn.extras,
+    fours: inn.fours,
+    sixes: inn.sixes,
+    target: inn.target,
+    fallOfWickets: inn.fallOfWickets || [],
+    overSummaries: inn.overSummaries || [],
+    innings: [
+      {
+        innings: inn.innings,
+        battingTeam: inn.battingTeam,
+        bowlingTeam: inn.bowlingTeam,
+        runs: inn.runs,
+        wickets: inn.wickets,
+        overs: inn.oversDisplay,
+        runRate: inn.runRate,
+        extras: inn.extras,
+        fours: inn.fours,
+        sixes: inn.sixes,
+        target: inn.target,
+        batting: inn.batting || [],
+        bowling: inn.bowling || [],
+        fallOfWickets: inn.fallOfWickets || [],
+        overSummaries: inn.overSummaries || [],
+      },
+    ],
+  };
+}
+
+/**
+ * Validates an LLM innings summary: non-empty summary + EXACTLY 3 highlights,
+ * every number, score/bowling figure, and player name strictly grounded in the scorecard.
+ */
+function validateInningsSummary(parsed, inn, match = {}) {
+  if (!parsed || typeof parsed !== 'object') {
+    return { valid: false, reason: 'NOT_OBJECT' };
+  }
+  if (typeof parsed.summary !== 'string' || !parsed.summary.trim()) {
+    return { valid: false, reason: 'MISSING_SUMMARY' };
+  }
+  if (!Array.isArray(parsed.highlights) || parsed.highlights.length !== 3) {
+    return {
+      valid: false,
+      reason: `HIGHLIGHT_COUNT:${Array.isArray(parsed.highlights) ? parsed.highlights.length : 'NOT_ARRAY'}`,
+    };
+  }
+
+  const ctx = buildInningsSummaryValidationContext(match, inn);
+  const summaryCheck = validateAskAnswer(parsed.summary, ctx);
+  if (!summaryCheck.valid) {
+    return { valid: false, reason: `SUMMARY_${summaryCheck.reason}` };
+  }
+
+  const cleanHighlights = [];
+  for (let i = 0; i < parsed.highlights.length; i += 1) {
+    const hCheck = validateAskAnswer(parsed.highlights[i], ctx);
+    if (!hCheck.valid) {
+      return { valid: false, reason: `HIGHLIGHT_${i + 1}_${hCheck.reason}` };
+    }
+    cleanHighlights.push(hCheck.clean);
+  }
+
+  return {
+    valid: true,
+    summary: summaryCheck.clean,
+    highlights: cleanHighlights,
+  };
+}
+
 function buildDeterministicInningsSummary(innScorecard) {
   const topBat = [...innScorecard.batting].sort((a, b) => b.runs - a.runs)[0];
   const topBowl = [...innScorecard.bowling].sort(
@@ -1582,25 +1661,38 @@ function buildDeterministicInningsSummary(innScorecard) {
   return { summary, highlights, source: 'deterministic-grounded' };
 }
 
-async function generateAndStoreInningsSummary(match, inningsNumber) {
-  const existingSummary = (match.inningsSummaries || []).find((s) => s.innings === inningsNumber);
-  if (existingSummary) return existingSummary;
+async function generateAndStoreInningsSummary(match, inningsNumber, options = {}) {
+  const currentCycle = Number(match.cycle || match.metadata?.cycle || 1);
+  const existingSummary = (match.inningsSummaries || []).find(
+    (s) => Number(s.cycle || 1) === currentCycle && Number(s.innings) === Number(inningsNumber)
+  );
 
-  const currentCycle = match.cycle || match.metadata?.cycle || 1;
   const balls = await Ball.find(Ball.buildCycleFilter(match.matchId, currentCycle))
     .sort({ seq: 1 })
     .lean();
   const scorecard = computeMatchScorecard(match, balls);
   const inn = scorecard.innings.find((i) => i.innings === inningsNumber);
-  if (!inn) return null;
+
+  // Strict guard: only generate and store AFTER that innings has ended
+  if (!inn || !inn.isComplete) {
+    return null;
+  }
+
+  if (existingSummary) {
+    return existingSummary;
+  }
 
   let result = buildDeterministicInningsSummary(inn);
 
-  if (env.geminiApiKey) {
+  const apiKey =
+    options.apiKeyOverride !== undefined ? options.apiKeyOverride : env.geminiApiKey;
+  const invokeLlm = options.callGeminiOverride || callGemini;
+
+  if (apiKey || options.callGeminiOverride) {
     const prompt = [
       'Create a concise cricket innings summary using ONLY the JSON data below.',
       'Return valid JSON: {"summary": "1-2 sentences", "highlights": ["highlight 1", "highlight 2", "highlight 3"]}.',
-      'Do NOT invent any numbers, players, or facts.',
+      'Provide EXACTLY 3 highlights. Do NOT invent any numbers, scores, players, or facts.',
       JSON.stringify({
         innings: inn.innings,
         battingTeam: inn.battingTeam,
@@ -1612,6 +1704,8 @@ async function generateAndStoreInningsSummary(match, inningsNumber) {
         fours: inn.fours,
         sixes: inn.sixes,
         extras: inn.extras.total,
+        fallOfWickets: inn.fallOfWickets,
+        overSummaries: inn.overSummaries,
         topBatters: [...inn.batting].sort((a, b) => b.runs - a.runs).slice(0, 3),
         topBowlers: [...inn.bowling]
           .sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)
@@ -1619,22 +1713,32 @@ async function generateAndStoreInningsSummary(match, inningsNumber) {
       }),
     ].join('\n');
 
-    const raw = await callGemini(prompt, {
+    const raw = await invokeLlm(prompt, {
       feature: 'innings_summary',
       priority: 'background',
-      maxOutputTokens: 220,
+      maxOutputTokens: 240,
       temperature: 0.2,
       cacheTtlMs: 30 * 60 * 1000,
+      ...options,
     });
     if (raw) {
       try {
-        const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
-        if (parsed?.summary && Array.isArray(parsed.highlights) && parsed.highlights.length >= 3) {
+        const parsed = parseJsonObject(raw);
+        const validation = validateInningsSummary(parsed, inn, match);
+        if (validation.valid) {
           result = {
-            summary: parsed.summary,
-            highlights: parsed.highlights.slice(0, 3),
+            summary: validation.summary,
+            highlights: validation.highlights,
             source: 'gemini-grounded',
           };
+        } else {
+          logAIEvent('warn', 'innings_summary_rejected', {
+            feature: 'innings_summary',
+            matchId: match.matchId,
+            cycle: currentCycle,
+            innings: inningsNumber,
+            reason: validation.reason,
+          });
         }
       } catch {
         logAIEvent('warn', 'gemini_summary_parse_error', {
@@ -1646,6 +1750,7 @@ async function generateAndStoreInningsSummary(match, inningsNumber) {
   }
 
   const record = {
+    cycle: currentCycle,
     innings: inningsNumber,
     battingTeam: inn.battingTeam,
     runs: inn.runs,
@@ -1657,10 +1762,20 @@ async function generateAndStoreInningsSummary(match, inningsNumber) {
     generatedAt: new Date(),
   };
 
+  const pullFilter =
+    currentCycle === 1
+      ? {
+          $or: [
+            { cycle: currentCycle, innings: inningsNumber },
+            { cycle: { $exists: false }, innings: inningsNumber },
+          ],
+        }
+      : { cycle: currentCycle, innings: inningsNumber };
+
   await Match.updateOne(
     { matchId: match.matchId },
     {
-      $pull: { inningsSummaries: { innings: inningsNumber } },
+      $pull: { inningsSummaries: pullFilter },
     }
   );
   await Match.updateOne(
@@ -1764,6 +1879,8 @@ module.exports = {
   answerDeterministically,
   answerMatchQuestion,
   moderateChatMessage,
+  buildDeterministicInningsSummary,
+  validateInningsSummary,
   generateAndStoreInningsSummary,
   buildStructuredMatchContext,
 };

@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const inningsSummarySchema = new mongoose.Schema(
   {
+    cycle: { type: Number, required: true, default: 1, min: 1 },
     innings: { type: Number, required: true },
     battingTeam: { type: String, required: true },
     runs: { type: Number, default: 0 },
@@ -9,7 +10,7 @@ const inningsSummarySchema = new mongoose.Schema(
     overs: { type: String, default: '0.0' },
     summary: { type: String, required: true },
     highlights: [{ type: String }],
-    source: { type: String, default: 'deterministic' },
+    source: { type: String, default: 'deterministic-grounded' },
     generatedAt: { type: Date, default: Date.now },
   },
   { _id: false }

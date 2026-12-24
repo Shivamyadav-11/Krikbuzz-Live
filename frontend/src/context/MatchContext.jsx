@@ -363,8 +363,17 @@ export function MatchProvider({ children }) {
             }
             break;
           case 'innings_summary':
+            if (msg.matchId && msg.matchId !== activeMatchId) return;
+            if (msg.cycle && Number(msg.cycle) !== currentCycleRef.current) return;
             setInningsSummaries((prev) => {
-              const filtered = prev.filter((s) => s.innings !== msg.innings);
+              const targetCycle = Number(msg.cycle || currentCycleRef.current);
+              const filtered = prev.filter(
+                (s) =>
+                  !(
+                    Number(s.innings) === Number(msg.innings) &&
+                    Number(s.cycle || currentCycleRef.current) === targetCycle
+                  )
+              );
               return [...filtered, msg].sort((a, b) => a.innings - b.innings);
             });
             break;

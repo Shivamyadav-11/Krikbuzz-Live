@@ -2,7 +2,6 @@ const Match = require('../models/Match');
 const Ball = require('../models/Ball');
 const { AppError } = require('../middleware/errorHandler');
 const { computeMatchScorecard } = require('../services/scoringEngine');
-const { generateAndStoreInningsSummary } = require('../services/aiService');
 const {
   calculateWinProbability,
   saveWinProbabilitySnapshot,
@@ -119,14 +118,24 @@ async function getInningsSummary(req, res, next) {
       throw new AppError(404, `Match "${matchId}" not found`);
     }
 
-    let summaries = match.inningsSummaries || [];
-    if (summaries.length === 0) {
-      const currentInn = match.currentInnings || 1;
-      const generated = await generateAndStoreInningsSummary(match, currentInn);
-      if (generated) summaries = [generated];
+    const currentCycle = Number(match.cycle || match.metadata?.cycle || 1);
+    let summaries = (match.inningsSummaries || [])
+      .filter((s) => Number(s.cycle || 1) === currentCycle)
+      .sort((a, b) => a.innings - b.innings);
+
+    // Safeguard: never return a summary for an innings that has not actually ended
+    if (summaries.length > 0) {
+      const balls = await Ball.find(Ball.buildCycleFilter(matchId, currentCycle))
+        .sort({ seq: 1 })
+        .lean();
+      const scorecard = computeMatchScorecard(match, balls);
+      const completedInnings = new Set(
+        scorecard.innings.filter((i) => i.isComplete).map((i) => i.innings)
+      );
+      summaries = summaries.filter((s) => completedInnings.has(Number(s.innings)));
     }
 
-    return res.status(200).json({ matchId, summaries });
+    return res.status(200).json({ matchId, cycle: currentCycle, summaries });
   } catch (err) {
     return next(err);
   }

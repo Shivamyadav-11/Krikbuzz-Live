@@ -116,7 +116,7 @@ export default function LiveMatchPage() {
       {inningsSummaries.length > 0 && (
         <div className="grid gap-4 md:grid-cols-2">
           {inningsSummaries.map((s) => (
-            <div key={s.innings} className="card border-live-bright/30 p-5">
+            <div key={`${s.cycle || 1}-${s.innings}`} className="card border-live-bright/30 p-5">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-live-glow">
                 <Sparkles className="h-4 w-4" />
                 AI Innings {s.innings} Summary

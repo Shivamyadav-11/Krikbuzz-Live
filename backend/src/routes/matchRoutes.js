@@ -16,7 +16,7 @@ const {
 const { sendMessage, getMessages } = require('../controllers/chatController');
 const { askMatch } = require('../controllers/aiController');
 const { requireAuth, optionalAuth, requireAdmin } = require('../middleware/auth');
-const { chatRateLimiter } = require('../middleware/rateLimit');
+const { chatRateLimiter, askRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
@@ -37,8 +37,8 @@ router.post('/:id/predictions', requireAuth, createPrediction);
 // Fan chat (authenticated + rate limit 5 msgs / 10s + AI moderation)
 router.post('/:id/chat', requireAuth, chatRateLimiter.middleware, sendMessage);
 
-// Ask the Match AI (grounded strictly in MongoDB match data)
-router.post('/:id/ask', optionalAuth, askMatch);
+// Ask the Match AI (grounded strictly in MongoDB match data + per-user/IP rate limit)
+router.post('/:id/ask', optionalAuth, askRateLimiter.middleware, askMatch);
 
 // Simulation endpoint (strictly ADMIN only)
 router.post('/:id/simulate', requireAuth, requireAdmin, simulateMatch);

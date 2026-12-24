@@ -44,6 +44,7 @@ function createSlidingWindowRateLimiter({
   maxRequests = 5,
   windowMs = 10000,
   prefix = 'krikbuzz:rl:chat',
+  resourceLabel = 'messages',
   getRedis = getRedisClient,
 } = {}) {
   const buckets = new Map(); // Local fallback: key -> number[] (timestamps)
@@ -144,7 +145,7 @@ function createSlidingWindowRateLimiter({
       if (!result.allowed) {
         res.setHeader('Retry-After', String(result.retryAfterSeconds));
         return res.status(429).json({
-          error: `Rate limit exceeded: maximum ${maxRequests} messages per ${Math.round(windowMs / 1000)} seconds`,
+          error: `Rate limit exceeded: maximum ${maxRequests} ${resourceLabel} per ${Math.round(windowMs / 1000)} seconds`,
           retryAfterSeconds: result.retryAfterSeconds,
         });
       }
@@ -163,10 +164,23 @@ function createSlidingWindowRateLimiter({
   };
 }
 
-const chatRateLimiter = createSlidingWindowRateLimiter({ maxRequests: 5, windowMs: 10000 });
+const chatRateLimiter = createSlidingWindowRateLimiter({
+  maxRequests: 5,
+  windowMs: 10000,
+  prefix: 'krikbuzz:rl:chat',
+  resourceLabel: 'messages',
+});
+
+const askRateLimiter = createSlidingWindowRateLimiter({
+  maxRequests: 10,
+  windowMs: 60000,
+  prefix: 'krikbuzz:rl:ask',
+  resourceLabel: 'questions',
+});
 
 module.exports = {
   createSlidingWindowRateLimiter,
   chatRateLimiter,
+  askRateLimiter,
   SLIDING_WINDOW_LUA,
 };

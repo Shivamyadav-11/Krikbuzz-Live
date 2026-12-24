@@ -68,9 +68,11 @@ async function initRedis(urlOverride = undefined) {
     return sharedClient;
   }
 
+  let pendingClient = null;
   try {
     const { createClient } = require('redis');
     const client = createClient(buildClientOptions(url.trim()));
+    pendingClient = client;
 
     client.on('ready', () => {
       redisState.connected = true;
@@ -108,14 +110,15 @@ async function initRedis(urlOverride = undefined) {
     redisState.mode = 'in-memory';
     redisState.lastError = safeMsg;
     logRedisWarn(`Unavailable (${safeMsg}); falling back to in-memory mode`);
-    if (sharedClient) {
+    const toClose = pendingClient || sharedClient;
+    if (toClose) {
       try {
-        await sharedClient.disconnect();
+        await toClose.disconnect();
       } catch {
         // Ignore cleanup error
       }
-      sharedClient = null;
     }
+    sharedClient = null;
     return null;
   }
 }

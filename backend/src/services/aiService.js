@@ -52,6 +52,14 @@ function resetAIMetrics() {
   aiMetrics.lastErrorCode = null;
 }
 
+function classifyHttpStatus(status) {
+  if (status === 401) return 'UNAUTHORIZED';
+  if (status === 403) return 'FORBIDDEN';
+  if (status === 429) return 'RATE_LIMITED';
+  if (status >= 500) return 'SERVER_ERROR';
+  return 'CLIENT_ERROR';
+}
+
 function logAIError(event, meta = {}) {
   console.warn(
     JSON.stringify({
@@ -114,20 +122,21 @@ async function callGemini(
 
       if (!response.ok) {
         const status = response.status;
+        const category = classifyHttpStatus(status);
         aiMetrics.lastErrorAt = new Date().toISOString();
-        aiMetrics.lastErrorCode = `HTTP_${status}`;
+        aiMetrics.lastErrorCode = `${category}_${status}`;
 
         if (RETRYABLE_STATUSES.has(status) && attempt < maxRetries) {
           aiMetrics.totalRetries += 1;
           const backoff = baseDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 80);
-          logAIError('gemini_transient_retry', { status, attempt: attempt + 1, backoffMs: backoff });
+          logAIError('gemini_transient_retry', { status, category, attempt: attempt + 1, backoffMs: backoff });
           await sleep(backoff);
           continue;
         }
 
         aiMetrics.totalErrors += 1;
         aiMetrics.totalFallbacks += 1;
-        logAIError('gemini_http_error', { status, attempt: attempt + 1 });
+        logAIError('gemini_http_error', { status, category, attempt: attempt + 1 });
         return null;
       }
 
@@ -593,12 +602,35 @@ async function generateWinProbabilityInsight(snapshot, options = {}) {
   });
 }
 
+async function testGeminiConnectivity(options = {}) {
+  const apiKey = options.apiKeyOverride !== undefined ? options.apiKeyOverride : env.geminiApiKey;
+  if (!apiKey) {
+    return { status: 'skipped', reason: 'GEMINI_API_KEY is not configured', model: env.geminiModel };
+  }
+  const reply = await callGemini('Reply with the single word OK.', {
+    maxOutputTokens: 10,
+    temperature: 0,
+    maxRetries: 0,
+    ...options,
+  });
+  if (reply) {
+    return { status: 'ok', model: env.geminiModel, replySample: reply.slice(0, 40) };
+  }
+  return {
+    status: 'failed',
+    model: env.geminiModel,
+    errorCode: aiMetrics.lastErrorCode || 'UNKNOWN_ERROR',
+  };
+}
+
 module.exports = {
   MAX_QUESTION_LENGTH,
   MAX_CHAT_LENGTH,
+  classifyHttpStatus,
   getAIStatus,
   resetAIMetrics,
   callGemini,
+  testGeminiConnectivity,
   generateBallCommentary,
   generateWinProbabilityInsight,
   answerMatchQuestion,

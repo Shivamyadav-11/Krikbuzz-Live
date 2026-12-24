@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: krikbuzz-live-backend
+    runtime: node
+    rootDir: backend
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 5000
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: CORS_ORIGIN
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: REDIS_CONNECT_TIMEOUT_MS
+        value: 3000
+      - key: REDIS_MAX_RECONNECT_ATTEMPTS
+        value: 3
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.0-flash
+      - key: GEMINI_TIMEOUT_MS
+        value: 6000
+      - key: GEMINI_MAX_RETRIES
+        value: 1
+      - key: SIMULATOR_ENABLED
+        value: "true"
+      - key: SIMULATOR_INTERVAL_MS
+        value: 3000

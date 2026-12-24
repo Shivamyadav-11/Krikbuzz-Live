@@ -28,7 +28,7 @@ flowchart LR
   - **Invariant**: Always returns integer percentages `[0, 100]` summing to **exact `100%`**. Reserves `100%/0%` strictly for mathematically/officially completed matches.
   - **Snapshot deduplication**: `saveWinProbabilitySnapshot()` enforces unique `{ matchId, stateKey }` and skips consecutive identical match states.
 - **`services/simulator.js`**: Singleton loop per match preventing duplicates, loading existing MongoDB state across restarts without resetting `seq`, saving `Ball` before emitting, and computing/emitting `win_probability` on every ball using already-loaded deliveries (zero extra full-match DB read).
-- **`services/aiService.js`**: Sends `GEMINI_API_KEY` via `x-goog-api-key` header with timeout + exponential retry/backoff for transient `429`/`5xx`, structured secret-free logs, and deterministic fallbacks:
+- **`services/aiService.js`**: Sends `GEMINI_API_KEY` via `x-goog-api-key` header with timeout + exponential retry/backoff for transient `429`/`5xx`, explicit error categories (`UNAUTHORIZED`, `FORBIDDEN`, `RATE_LIMITED`, `SERVER_ERROR`, `TIMEOUT`), structured secret-free logs, `testGeminiConnectivity()`, and deterministic fallbacks:
   - Ball commentary (async, non-blocking)
   - Ask the Match (grounded strictly in MongoDB context JSON)
   - Innings summary (3 highlights)

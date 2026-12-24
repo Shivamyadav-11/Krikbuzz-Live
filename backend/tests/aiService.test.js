@@ -1,7 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  classifyHttpStatus,
   callGemini,
+  testGeminiConnectivity,
   generateBallCommentary,
   moderateChatMessage,
   getAIStatus,
@@ -81,7 +83,7 @@ test('callGemini handles non-retryable 401 and timeout without throwing', async 
   });
   assert.equal(out401, null);
   assert.equal(attempts401, 1);
-  assert.equal(getAIStatus().metrics.lastErrorCode, 'HTTP_401');
+  assert.equal(getAIStatus().metrics.lastErrorCode, 'UNAUTHORIZED_401');
 
   const outTimeout = await callGemini('test', {
     apiKeyOverride: 'slow-key',
@@ -154,4 +156,53 @@ test('generateBallCommentary and moderateChatMessage support mocked Gemini respo
     }),
   });
   assert.equal(safeAllow.allowed, true);
+});
+
+test('callGemini classifies 403, 429 rate-limit, and 5xx errors cleanly', async () => {
+  assert.equal(classifyHttpStatus(401), 'UNAUTHORIZED');
+  assert.equal(classifyHttpStatus(403), 'FORBIDDEN');
+  assert.equal(classifyHttpStatus(429), 'RATE_LIMITED');
+  assert.equal(classifyHttpStatus(500), 'SERVER_ERROR');
+
+  // 403 should NOT retry
+  let attempts403 = 0;
+  const out403 = await callGemini('test', {
+    apiKeyOverride: 'forbidden-key',
+    maxRetries: 2,
+    fetchImpl: async () => {
+      attempts403 += 1;
+      return { ok: false, status: 403 };
+    },
+  });
+  assert.equal(out403, null);
+  assert.equal(attempts403, 1);
+  assert.equal(getAIStatus().metrics.lastErrorCode, 'FORBIDDEN_403');
+
+  // 429 should retry then fall back cleanly
+  let attempts429 = 0;
+  const out429 = await callGemini('test', {
+    apiKeyOverride: 'limited-key',
+    maxRetries: 1,
+    baseDelayMs: 10,
+    fetchImpl: async () => {
+      attempts429 += 1;
+      return { ok: false, status: 429 };
+    },
+  });
+  assert.equal(out429, null);
+  assert.equal(attempts429, 2);
+  assert.equal(getAIStatus().metrics.lastErrorCode, 'RATE_LIMITED_429');
+
+  // testGeminiConnectivity statuses
+  const skipped = await testGeminiConnectivity({ apiKeyOverride: '' });
+  assert.equal(skipped.status, 'skipped');
+
+  const ok = await testGeminiConnectivity({
+    apiKeyOverride: 'mock-valid',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] }),
+    }),
+  });
+  assert.equal(ok.status, 'ok');
 });

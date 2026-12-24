@@ -11,6 +11,7 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "seed:admin": "node src/scripts/seedAdmin.js",
+    "verify:env": "node src/scripts/verifyIntegrations.js",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {

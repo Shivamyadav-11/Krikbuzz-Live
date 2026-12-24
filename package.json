@@ -10,6 +10,7 @@
     "start:backend": "npm start --prefix backend",
     "build:frontend": "npm run build --prefix frontend",
     "test:backend": "npm test --prefix backend",
+    "verify:env": "npm run verify:env --prefix backend",
     "seed:admin": "npm run seed:admin --prefix backend"
   }
 }

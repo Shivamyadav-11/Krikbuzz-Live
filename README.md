@@ -143,10 +143,14 @@ npm run dev:backend
 npm run dev:frontend
 ```
 
-### 6. Run Automated Tests
+### 6. Run Automated Tests & Integration Check
 Ensure MongoDB is running on `127.0.0.1:27017` (or set `TEST_MONGODB_URI`):
 ```bash
+# Run all unit, integration, WebSocket, AI fallback, and Redis adapter tests
 npm run test:backend
+
+# Safe secret-free live diagnostic (checks MongoDB, Gemini if keyed, Redis if configured)
+npm run verify:env
 ```
 
 ---
@@ -186,7 +190,8 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for system diagrams, win probability mo
 
 ## Verified Test Results & Load Benchmarks
 
-- **Backend test suite** (`npm test --prefix backend`): **31/31 passed** (`scoringEngine`, `predictions`, `winProbability`, `aiService`, `redisRateLimit`, `api`, `ws`).
+- **Backend test suite** (`npm test --prefix backend`): **34/34 passed** (`scoringEngine`, `predictions`, `winProbability`, `aiService` incl. `401`/`403`/`429`/`503`/`TIMEOUT`, `redisRateLimit` incl. unreachable Redis redaction + 2-instance `@socket.io/redis-adapter` broadcast, `api`, `ws`).
+- **Live env diagnostic** (`npm run verify:env`): MongoDB `ok` (`krikbuzz_live`); Gemini `skipped` (`GEMINI_API_KEY` empty locally); Redis `skipped` (`REDIS_URL` empty locally, in-memory fallback active).
 - **Frontend production build** (`npm run build --prefix frontend`): **PASS** (`dist/index.html`, CSS, JS bundles).
 - **Progressive WebSocket Load Test** (local loopback, in-memory Socket.IO adapter, single machine hosting server + all clients; *not* a claim of 100K production capacity):
 
@@ -218,7 +223,8 @@ Krikbuzz Live is verified locally up to **2,000 concurrent WebSocket clients** (
 2. **Redis (optional, recommended for multi-instance WS scaling)**: Provision Redis (e.g., Upstash or Redis Cloud) and copy the `rediss://` TLS URL.
 3. **Google Gemini API (optional)**: Generate an API key in Google AI Studio for live AI commentary, Ask the Match, and toxicity moderation.
 
-### Step 2: Deploy Backend (Render / Railway / Fly.io)
+### Step 2: Deploy Backend (Render Blueprint / Railway / Fly.io)
+A ready-to-use Render Blueprint is included at [render.yaml](./render.yaml) (all secrets marked `sync: false` or `generateValue: true` — zero real credentials in Git).
 - **Root directory**: `backend`
 - **Node version**: `>=18.0.0` (declared in `backend/package.json`)
 - **Build command**: `npm install`

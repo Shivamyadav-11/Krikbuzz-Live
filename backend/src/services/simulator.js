@@ -222,7 +222,7 @@ class MatchSimulator {
     this.inFlight.add(matchId);
 
     try {
-      const match = await Match.findOne({ matchId }).lean();
+      let match = await Match.findOne({ matchId }).lean();
       if (!match) {
         return null;
       }
@@ -236,10 +236,13 @@ class MatchSimulator {
       if (match.status === 'COMPLETED' && !forcedOutcome) {
         if (matchId === 'demo') {
           await this.archiveAndRollDemo(match);
+          // Reload and immediately deliver ball 1 of the new cycle so cadence never misses a 3s tick
+          match = await Match.findOne({ matchId }).lean();
+          if (!match) return null;
         } else {
           this.stopLoop(matchId);
+          return null;
         }
-        return null;
       }
 
       const existingBalls = await Ball.find({ matchId })

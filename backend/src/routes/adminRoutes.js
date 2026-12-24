@@ -3,6 +3,8 @@ const {
   getOverview,
   listUsers,
   getModerationLogs,
+  getDemoTeams,
+  setDemoTeams,
 } = require('../controllers/adminController');
 const {
   adminListFixtures,
@@ -25,6 +27,10 @@ router.use(requireAuth, requireAdmin);
 router.get('/overview', getOverview);
 router.get('/users', listUsers);
 router.get('/moderation', getModerationLogs);
+
+// Demo match team selection (ADMIN only; applies from next cycle)
+router.get('/demo/teams', getDemoTeams);
+router.put('/demo/teams', setDemoTeams);
 
 // Fixture sync & management (ADMIN only)
 router.get('/fixtures', adminListFixtures);

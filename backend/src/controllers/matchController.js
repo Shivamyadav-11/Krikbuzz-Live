@@ -9,13 +9,37 @@ const {
 } = require('../services/winProbabilityService');
 const simulator = require('../services/simulator');
 
+const { SIMULATED_LABEL } = require('../services/demoTeamsService');
+
 function sanitizeMatch(match) {
   if (!match) return null;
   const copy = { ...match };
-  if (copy.metadata?.lineups) {
-    const { lineups, ...restMeta } = copy.metadata;
-    copy.metadata = restMeta;
+  const isDemoMatch = copy.isDemo !== false && copy.sourceType !== 'REAL';
+
+  if (copy.metadata) {
+    const { lineups, pendingDemoTeams, ...restMeta } = copy.metadata;
+    copy.metadata = {
+      ...restMeta,
+      ...(isDemoMatch ? { disclaimer: SIMULATED_LABEL } : {}),
+    };
+    if (pendingDemoTeams) {
+      const { requestedBy: _omitEmail, ...safePending } = pendingDemoTeams;
+      copy.metadata.pendingDemoTeams = safePending;
+    }
+  } else if (isDemoMatch) {
+    copy.metadata = { disclaimer: SIMULATED_LABEL };
   }
+
+  if (isDemoMatch) {
+    copy.disclaimer = SIMULATED_LABEL;
+    // Never expose official logos for simulated demo matches
+    delete copy.logoUrl;
+    if (copy.teams) {
+      const { teamALogo: _a, teamBLogo: _b, ...safeTeams } = copy.teams;
+      copy.teams = safeTeams;
+    }
+  }
+
   return copy;
 }
 

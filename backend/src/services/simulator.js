@@ -10,6 +10,7 @@ const ALLOWED_DEMO_MATCH_IDS = new Set([
   'ind-aus-t20',
 ]);
 const { DEMO_MATCH_CONFIG, SECONDARY_MATCH_CONFIG } = require('./matchData');
+const { SIMULATED_LABEL, resolveDemoTeamsForNextCycle } = require('./demoTeamsService');
 const { deriveNextDeliveryContext, buildDeliveryFromOutcome } = require('./scoringEngine');
 const {
   calculateWinProbability,
@@ -69,6 +70,9 @@ class MatchSimulator {
         runRate: 0,
         lastSeq: 0,
         lastCommentary: '',
+        disclaimer: SIMULATED_LABEL,
+        useRealSquads: false,
+        teamSources: null,
         lineups: {
           teamA: cfg.teamA,
           teamB: cfg.teamB,
@@ -183,6 +187,7 @@ class MatchSimulator {
     const lastBall = await Ball.findOne({ matchId: 'demo' }).sort({ seq: -1 }).lean();
     const lastSeq = Math.max(match.metadata?.lastSeq || 0, lastBall?.seq || 0);
     const nextCycle = (match.cycle || match.metadata?.cycle || 1) + 1;
+    const nextTeamsConfig = await resolveDemoTeamsForNextCycle(match);
 
     // Keep ALL balls under matchId "demo" so seq replay works across cycles; increment cycle instead!
     await Match.updateOne(
@@ -190,6 +195,7 @@ class MatchSimulator {
       {
         $set: {
           cycle: nextCycle,
+          title: nextTeamsConfig.title,
           status: 'LIVE',
           currentInnings: 1,
           currentOver: 1,
@@ -200,14 +206,29 @@ class MatchSimulator {
           target: null,
           simulatorActive: true,
           inningsSummaries: [],
-          'teams.batting': match.teams.teamA,
-          'teams.bowling': match.teams.teamB,
+          'teams.teamA': nextTeamsConfig.teamA.name,
+          'teams.teamB': nextTeamsConfig.teamB.name,
+          'teams.teamAShort': nextTeamsConfig.teamA.short,
+          'teams.teamBShort': nextTeamsConfig.teamB.short,
+          'teams.batting': nextTeamsConfig.teamA.name,
+          'teams.bowling': nextTeamsConfig.teamB.name,
           'metadata.oversDisplay': '0.0',
           'metadata.runRate': 0,
           'metadata.result': null,
           'metadata.lastSeq': lastSeq,
           'metadata.cycle': nextCycle,
           'metadata.lastCommentary': 'New demo match underway!',
+          'metadata.disclaimer': SIMULATED_LABEL,
+          'metadata.useRealSquads': Boolean(nextTeamsConfig.useRealSquads),
+          'metadata.teamSources': nextTeamsConfig.teamSources || null,
+          'metadata.fallbackReason': nextTeamsConfig.fallbackReason || null,
+          'metadata.lineups': {
+            teamA: nextTeamsConfig.teamA,
+            teamB: nextTeamsConfig.teamB,
+          },
+        },
+        $unset: {
+          'metadata.pendingDemoTeams': '',
         },
       }
     );
@@ -216,7 +237,9 @@ class MatchSimulator {
     if (this.hooks.onMatchReset) {
       this.hooks.onMatchReset('demo', nextCycle);
     }
-    console.log(`[SIM] Demo match completed and rolled into cycle ${nextCycle} (lastSeq=${lastSeq})`);
+    console.log(
+      `[SIM] Demo match completed and rolled into cycle ${nextCycle} (${nextTeamsConfig.title}, lastSeq=${lastSeq})`
+    );
   }
 
   async simulateBall(matchId = 'demo', forcedOutcome = null) {

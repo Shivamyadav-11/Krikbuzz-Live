@@ -57,6 +57,11 @@ export default function ScoreboardBanner({
           <span className="rounded-full border border-navy-600 bg-navy-950/60 px-2.5 py-0.5 text-xs font-medium text-slate-300">
             {match.format || 'T20'} • Innings {currentInn}
           </span>
+          {match.isDemo !== false && match.sourceType !== 'REAL' && (
+            <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
+              {match.disclaimer || match.metadata?.disclaimer || 'Simulated - not a real match'}
+            </span>
+          )}
           {match.venue && (
             <span className="hidden items-center gap-1 text-xs text-slate-400 sm:inline-flex">
               <MapPin className="h-3.5 w-3.5" />
@@ -207,6 +212,33 @@ export default function ScoreboardBanner({
               );
             })}
           </div>
+        </div>
+      )}
+
+      {match.metadata?.teamSources?.teamA && match.metadata?.teamSources?.teamB && (
+        <div className="mt-3 text-[11px] text-slate-400">
+          Verified squad names source:{' '}
+          <span className="text-slate-300">
+            {match.metadata.teamSources.teamA.source}
+          </span>
+          {match.metadata.teamSources.teamA.verifiedAt && (
+            <span>
+              {' '}
+              (synced{' '}
+              {new Date(match.metadata.teamSources.teamA.verifiedAt).toLocaleDateString()})
+            </span>
+          )}
+          {' • '}
+          <span className="text-slate-300">
+            {match.metadata.teamSources.teamB.source}
+          </span>
+          {match.metadata.teamSources.teamB.verifiedAt && (
+            <span>
+              {' '}
+              (synced{' '}
+              {new Date(match.metadata.teamSources.teamB.verifiedAt).toLocaleDateString()})
+            </span>
+          )}
         </div>
       )}
 

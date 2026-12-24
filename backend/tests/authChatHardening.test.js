@@ -114,6 +114,8 @@ test('FAN user gets 403 on simulate and EVERY /api/admin route', async () => {
     ['post', '/api/admin/teams/sync'],
     ['post', '/api/admin/squads/sync'],
     ['post', '/api/admin/players/sync'],
+    ['get', '/api/admin/demo/teams'],
+    ['put', '/api/admin/demo/teams'],
   ];
 
   for (const [method, path] of adminRoutes) {

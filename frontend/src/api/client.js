@@ -93,6 +93,8 @@ export const adminAPI = {
   syncTeams: () => api.post('/api/admin/teams/sync').then((r) => r.data),
   syncSquads: (payload) => api.post('/api/admin/squads/sync', payload).then((r) => r.data),
   syncPlayers: (payload) => api.post('/api/admin/players/sync', payload).then((r) => r.data),
+  demoTeams: () => api.get('/api/admin/demo/teams').then((r) => r.data),
+  setDemoTeams: (payload) => api.put('/api/admin/demo/teams', payload).then((r) => r.data),
 };
 
 export default api;

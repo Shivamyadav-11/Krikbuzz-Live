@@ -28,8 +28,8 @@ export default function MatchCard({ match, onSelect }) {
               {match.status}
             </span>
             {isDemo && (
-              <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                DEMO
+              <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-amber-300">
+                {match.disclaimer || 'Simulated - not a real match'}
               </span>
             )}
           </div>

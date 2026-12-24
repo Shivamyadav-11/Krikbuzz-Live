@@ -22,12 +22,12 @@ async function signup(req, res, next) {
       throw new AppError(409, 'An account with this email already exists');
     }
 
-    // Public signup always assigns the FAN role. ADMIN accounts must be seeded.
+    // Public signup always assigns the lowercase "fan" role. Admin accounts must be seeded.
     const user = await User.create({
       name: name.trim(),
       email: normalizedEmail,
       password,
-      role: 'FAN',
+      role: 'fan',
     });
 
     const token = signToken(user);

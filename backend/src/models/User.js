@@ -27,8 +27,10 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['FAN', 'ADMIN'],
-      default: 'FAN',
+      enum: ['fan', 'admin'],
+      default: 'fan',
+      lowercase: true,
+      trim: true,
       index: true,
     },
     createdAt: {
@@ -58,7 +60,7 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
     _id: this._id.toString(),
     name: this.name,
     email: this.email,
-    role: this.role,
+    role: String(this.role || 'fan').toLowerCase(),
     createdAt: this.createdAt,
   };
 };

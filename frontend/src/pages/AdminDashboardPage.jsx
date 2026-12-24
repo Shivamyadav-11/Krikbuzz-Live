@@ -229,8 +229,8 @@ export default function AdminDashboardPage() {
                     <td className="px-4 py-2.5 text-slate-400">{u.email}</td>
                     <td className="px-4 py-2.5 text-right">
                       <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                          u.role === 'ADMIN'
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          String(u.role || '').toLowerCase() === 'admin'
                             ? 'bg-amber-500/20 text-amber-300'
                             : 'bg-navy-700 text-slate-300'
                         }`}

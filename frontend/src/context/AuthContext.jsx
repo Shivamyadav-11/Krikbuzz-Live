@@ -76,7 +76,7 @@ export function AuthProvider({ children }) {
     persist('', null);
   }, [persist]);
 
-  const isAdmin = user?.role === 'ADMIN';
+  const isAdmin = String(user?.role || '').toLowerCase() === 'admin';
 
   return (
     <AuthContext.Provider

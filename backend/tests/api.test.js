@@ -72,7 +72,7 @@ test('Auth signup, duplicate prevention, login, and role enforcement', async () 
   });
   assert.equal(signup1.status, 201);
   assert.ok(signup1.body.token);
-  assert.equal(signup1.body.user.role, 'FAN');
+  assert.equal(signup1.body.user.role, 'fan');
   fanToken = signup1.body.token;
 
   // Duplicate signup
@@ -105,7 +105,7 @@ test('Auth signup, duplicate prevention, login, and role enforcement', async () 
     password: 'AdminPassword123!',
   });
   assert.equal(adminLogin.status, 200);
-  assert.equal(adminLogin.body.user.role, 'ADMIN');
+  assert.equal(adminLogin.body.user.role, 'admin');
   adminToken = adminLogin.body.token;
 
   // Admin-only simulate endpoint blocks unauthenticated & FAN users

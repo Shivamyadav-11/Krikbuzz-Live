@@ -15,19 +15,19 @@ async function seedAdmin() {
 
   const existing = await User.findOne({ email });
   if (existing) {
-    existing.role = 'ADMIN';
+    existing.role = 'admin';
     existing.name = env.adminName || existing.name;
     existing.password = env.adminPassword;
     await existing.save();
-    console.log(`[SEED] Updated existing ADMIN account: ${email}`);
+    console.log(`[SEED] Updated existing admin account: ${email}`);
   } else {
     await User.create({
       name: env.adminName || 'Match Admin',
       email,
       password: env.adminPassword,
-      role: 'ADMIN',
+      role: 'admin',
     });
-    console.log(`[SEED] Created ADMIN account: ${email}`);
+    console.log(`[SEED] Created admin account: ${email}`);
   }
 
   await disconnectDB();

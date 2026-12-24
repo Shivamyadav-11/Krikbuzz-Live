@@ -53,7 +53,7 @@ async function getOverview(_req, res, next) {
         _id: u._id.toString(),
         name: u.name,
         email: u.email,
-        role: u.role,
+        role: String(u.role || 'fan').toLowerCase(),
         createdAt: u.createdAt,
       })),
     });
@@ -71,7 +71,7 @@ async function listUsers(_req, res, next) {
         _id: u._id.toString(),
         name: u.name,
         email: u.email,
-        role: u.role,
+        role: String(u.role || 'fan').toLowerCase(),
         createdAt: u.createdAt,
       })),
     });

@@ -24,7 +24,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       const res = await login(email.trim(), password);
-      if (res?.user?.role === 'ADMIN' && from === '/admin') {
+      if (String(res?.user?.role || '').toLowerCase() === 'admin' && from === '/admin') {
         navigate('/admin', { replace: true });
       } else {
         navigate(from, { replace: true });

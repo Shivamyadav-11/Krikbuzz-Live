@@ -164,6 +164,13 @@ function createSlidingWindowRateLimiter({
   };
 }
 
+const authRateLimiter = createSlidingWindowRateLimiter({
+  maxRequests: 10,
+  windowMs: 60000,
+  prefix: 'krikbuzz:rl:auth',
+  resourceLabel: 'auth attempts',
+});
+
 const chatRateLimiter = createSlidingWindowRateLimiter({
   maxRequests: 5,
   windowMs: 10000,
@@ -180,6 +187,7 @@ const askRateLimiter = createSlidingWindowRateLimiter({
 
 module.exports = {
   createSlidingWindowRateLimiter,
+  authRateLimiter,
   chatRateLimiter,
   askRateLimiter,
   SLIDING_WINDOW_LUA,

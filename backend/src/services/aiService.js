@@ -3,6 +3,7 @@ const env = require('../config/env');
 const Match = require('../models/Match');
 const Ball = require('../models/Ball');
 const { computeMatchScorecard } = require('./scoringEngine');
+const { validateCommentaryLine } = require('./commentaryValidator');
 
 const MAX_QUESTION_LENGTH = 500;
 const MAX_CHAT_LENGTH = 500;
@@ -27,6 +28,15 @@ const aiMetrics = {
   totalThrottled: 0,
   totalCacheHits: 0,
   totalDeduped: 0,
+  commentaryAiCount: 0,
+  commentaryFallbackCount: 0,
+  commentaryRejectedCount: 0,
+  commentaryBatchesSent: 0,
+  commentaryProviderCounts: {
+    gemini: 0,
+    groq: 0,
+    fallback: 0,
+  },
   lastSuccessAt: null,
   lastErrorAt: null,
   lastErrorCode: null,
@@ -188,17 +198,30 @@ function writeCache(key, value, ttlMs) {
 
 function getAIStatus() {
   const configured = Boolean(env.geminiApiKey && env.geminiApiKey.trim().length > 0);
+  const groqConfigured = Boolean(env.groqApiKey && env.groqApiKey.trim().length > 0);
   const limiter = rateLimiter.getSnapshot();
   return {
     configured,
+    groqConfigured,
     model: env.geminiModel,
-    mode: configured ? 'gemini-with-fallback' : 'deterministic-fallback',
+    groqModel: env.groqModel,
+    mode: configured || groqConfigured ? 'ai-with-fallback' : 'deterministic-fallback',
     timeoutMs: env.geminiTimeoutMs,
     maxRetries: env.geminiMaxRetries,
     quota: limiter,
     cacheSize: responseCache.size,
     inFlightDeduped: inFlightRequests.size,
-    metrics: { ...aiMetrics },
+    commentary: {
+      aiCount: aiMetrics.commentaryAiCount,
+      fallbackCount: aiMetrics.commentaryFallbackCount,
+      rejectedCount: aiMetrics.commentaryRejectedCount,
+      batchesSent: aiMetrics.commentaryBatchesSent,
+      providers: { ...aiMetrics.commentaryProviderCounts },
+    },
+    metrics: {
+      ...aiMetrics,
+      commentaryProviderCounts: { ...aiMetrics.commentaryProviderCounts },
+    },
   };
 }
 
@@ -211,6 +234,11 @@ function resetAIMetrics() {
   aiMetrics.totalThrottled = 0;
   aiMetrics.totalCacheHits = 0;
   aiMetrics.totalDeduped = 0;
+  aiMetrics.commentaryAiCount = 0;
+  aiMetrics.commentaryFallbackCount = 0;
+  aiMetrics.commentaryRejectedCount = 0;
+  aiMetrics.commentaryBatchesSent = 0;
+  aiMetrics.commentaryProviderCounts = { gemini: 0, groq: 0, fallback: 0 };
   aiMetrics.lastSuccessAt = null;
   aiMetrics.lastErrorAt = null;
   aiMetrics.lastErrorCode = null;
@@ -482,30 +510,458 @@ async function callGemini(
   return promise;
 }
 
-async function generateBallCommentary(ball, context = {}, options = {}) {
-  if (!options.apiKeyOverride && !env.geminiApiKey) return null;
+async function callGroq(
+  prompt,
+  {
+    maxOutputTokens = 260,
+    temperature = 0.3,
+    timeoutMs = env.geminiTimeoutMs,
+    maxRetries = 0,
+    fetchImpl = global.fetch,
+    apiKeyOverride = undefined,
+    modelOverride = undefined,
+    baseDelayMs = 250,
+    feature = 'commentary_batch',
+  } = {}
+) {
+  const apiKey = apiKeyOverride !== undefined ? apiKeyOverride : env.groqApiKey;
+  if (!apiKey || typeof fetchImpl !== 'function') {
+    return null;
+  }
 
-  const facts = {
+  const model = modelOverride || env.groqModel || 'llama-3.1-8b-instant';
+  const safePrompt = String(prompt || '').slice(0, 16000);
+  const effectiveRetries = Math.min(2, Math.max(0, Number(maxRetries ?? 0)));
+  const effectiveTimeout = Math.min(30000, Math.max(20, Number(timeoutMs) || env.geminiTimeoutMs));
+  const requestId = crypto.randomBytes(4).toString('hex');
+  const url = 'https://api.groq.com/openai/v1/chat/completions';
+
+  aiMetrics.totalCalls += 1;
+
+  for (let attempt = 0; attempt <= effectiveRetries; attempt += 1) {
+    const attemptStart = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), effectiveTimeout);
+
+    try {
+      const response = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          temperature,
+          max_tokens: maxOutputTokens,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You are a crisp cricket commentator. Respond strictly with valid JSON only, containing no invented numbers or player names.',
+            },
+            { role: 'user', content: safePrompt },
+          ],
+        }),
+      });
+
+      const latencyMs = Date.now() - attemptStart;
+      aiMetrics.lastLatencyMs = latencyMs;
+
+      if (!response.ok) {
+        const status = response.status;
+        const category = classifyHttpStatus(status);
+        const retryAfterMs = parseRetryAfterMs(response.headers);
+        aiMetrics.lastErrorAt = new Date().toISOString();
+        aiMetrics.lastErrorCode = `GROQ_${category}_${status}`;
+
+        if (RETRYABLE_STATUSES.has(status) && attempt < effectiveRetries) {
+          const backoffMs = computeBackoffDelayMs(attempt, baseDelayMs, retryAfterMs);
+          if (retryAfterMs === null || retryAfterMs <= MAX_RETRY_DELAY_MS) {
+            aiMetrics.totalRetries += 1;
+            logAIEvent('warn', 'groq_transient_retry', {
+              requestId,
+              provider: 'groq',
+              groqModel: model,
+              feature,
+              status,
+              errorCategory: category,
+              retryCount: attempt + 1,
+              backoffMs,
+              latencyMs,
+            });
+            await sleep(backoffMs);
+            continue;
+          }
+        }
+
+        aiMetrics.totalErrors += 1;
+        aiMetrics.totalFallbacks += 1;
+        logAIEvent('warn', 'groq_http_error', {
+          requestId,
+          provider: 'groq',
+          groqModel: model,
+          feature,
+          status,
+          errorCategory: category,
+          retryCount: attempt,
+          latencyMs,
+        });
+        return null;
+      }
+
+      const json = await response.json();
+      const text = json?.choices?.[0]?.message?.content;
+      if (typeof text === 'string' && text.trim()) {
+        aiMetrics.totalSuccesses += 1;
+        aiMetrics.lastSuccessAt = new Date().toISOString();
+        return text.trim();
+      }
+
+      aiMetrics.totalErrors += 1;
+      aiMetrics.totalFallbacks += 1;
+      aiMetrics.lastErrorAt = new Date().toISOString();
+      aiMetrics.lastErrorCode = 'GROQ_EMPTY_RESPONSE';
+      logAIEvent('warn', 'groq_empty_response', {
+        requestId,
+        provider: 'groq',
+        groqModel: model,
+        feature,
+        errorCategory: 'EMPTY_RESPONSE',
+        latencyMs,
+      });
+      return null;
+    } catch (err) {
+      const latencyMs = Date.now() - attemptStart;
+      aiMetrics.lastLatencyMs = latencyMs;
+      const isTimeout = err?.name === 'AbortError';
+      const code = isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR';
+      aiMetrics.lastErrorAt = new Date().toISOString();
+      aiMetrics.lastErrorCode = `GROQ_${code}`;
+
+      if (attempt < effectiveRetries) {
+        aiMetrics.totalRetries += 1;
+        await sleep(computeBackoffDelayMs(attempt, baseDelayMs));
+        continue;
+      }
+
+      aiMetrics.totalErrors += 1;
+      aiMetrics.totalFallbacks += 1;
+      logAIEvent('warn', 'groq_request_failed', {
+        requestId,
+        provider: 'groq',
+        groqModel: model,
+        feature,
+        errorCategory: code,
+        retryCount: attempt,
+        latencyMs,
+      });
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}
+
+function parseJsonObject(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/```json|```/gi, '').trim();
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed;
+    }
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        const sliced = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+        if (sliced && typeof sliced === 'object' && !Array.isArray(sliced)) {
+          return sliced;
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function buildBallFactsForPrompt(ball = {}, context = {}) {
+  return {
+    seq: ball.seq,
     bowler: ball.bowler,
     batsman: ball.batsman,
     runsOffBat: ball.runs,
-    extras: ball.extras,
-    isWicket: ball.wickets > 0,
-    wicketType: ball.wicketType,
+    extras: ball.extras?.total || 0,
+    wide: ball.extras?.wides || 0,
+    noBall: ball.extras?.noBalls || 0,
+    bye: ball.extras?.byes || 0,
+    legBye: ball.extras?.legByes || 0,
+    isWicket: Number(ball.wickets) > 0,
+    wicketType: ball.wicketType || null,
     over: ball.displayOver,
     scoreAfterBall: `${context.totalRuns}/${context.totalWickets}`,
     oversAfterBall: context.oversDisplay,
     battingTeam: context.battingTeam,
   };
+}
 
+/**
+ * Generates grounded AI commentary for a batch of 1-6 balls in ONE LLM call.
+ * Order: Gemini (respecting centralized rate limiter) -> Groq fallback -> deterministic template fallback.
+ * Every returned line is strictly validated against that ball's data.
+ */
+async function generateBatchedBallCommentary(items = [], options = {}) {
+  const results = new Map();
+  const rejected = new Map();
+  if (!Array.isArray(items) || items.length === 0) {
+    return { results, rejected, provider: 'none' };
+  }
+
+  const geminiKey =
+    options.apiKeyOverride !== undefined ? options.apiKeyOverride : env.geminiApiKey;
+  const groqKey =
+    options.groqApiKeyOverride !== undefined ? options.groqApiKeyOverride : env.groqApiKey;
+
+  if (!geminiKey && !groqKey) {
+    aiMetrics.commentaryFallbackCount += items.length;
+    aiMetrics.commentaryProviderCounts.fallback += items.length;
+    return { results, rejected, provider: 'fallback' };
+  }
+
+  aiMetrics.commentaryBatchesSent += 1;
+
+  const factsList = items.map((item) => buildBallFactsForPrompt(item.ball, item.context));
+  const prompt = [
+    'You are a crisp cricket commentator. Write ONE short engaging sentence (max 20 words) for EACH delivery below.',
+    'STRICT GROUNDING RULES:',
+    '- Use ONLY the facts provided for that specific ball.',
+    '- Do NOT invent any numbers, scores, overs, milestones, or player names not listed in that ball object.',
+    '- If mentioning the score, use the exact scoreAfterBall string.',
+    '- Return ONLY a valid JSON object mapping each seq string to its single commentary string, e.g. {"101": "..."}.',
+    `Balls: ${JSON.stringify(factsList)}`,
+  ].join('\n');
+
+  const maxOutputTokens = Math.min(520, Math.max(90, items.length * 85 + 40));
+  let parsed = null;
+  let usedProvider = 'fallback';
+
+  if (geminiKey) {
+    const rawGemini = await callGemini(prompt, {
+      feature: 'commentary_batch',
+      priority: 'background',
+      maxOutputTokens,
+      temperature: 0.4,
+      timeoutMs: Math.min(env.geminiTimeoutMs, 6000),
+      maxRetries: 0,
+      cacheTtlMs: 0,
+      dedupe: false,
+      ...options,
+    });
+    parsed = parseJsonObject(rawGemini);
+    if (parsed) {
+      usedProvider = 'gemini';
+    }
+  }
+
+  if (!parsed && groqKey) {
+    const rawGroq = await callGroq(prompt, {
+      feature: 'commentary_batch',
+      maxOutputTokens,
+      temperature: 0.4,
+      timeoutMs: Math.min(env.geminiTimeoutMs, 6000),
+      maxRetries: 0,
+      fetchImpl: options.groqFetchImpl || options.fetchImpl || global.fetch,
+      apiKeyOverride: options.groqApiKeyOverride,
+      modelOverride: options.groqModelOverride,
+    });
+    parsed = parseJsonObject(rawGroq);
+    if (parsed) {
+      usedProvider = 'groq';
+    }
+  }
+
+  if (!parsed) {
+    aiMetrics.commentaryFallbackCount += items.length;
+    aiMetrics.commentaryProviderCounts.fallback += items.length;
+    return { results, rejected, provider: 'fallback' };
+  }
+
+  for (const item of items) {
+    const seqKey = String(item.seq);
+    const candidate = parsed[seqKey] ?? parsed[item.seq];
+    if (typeof candidate !== 'string' || !candidate.trim()) {
+      rejected.set(item.seq, 'MISSING_IN_BATCH');
+      aiMetrics.commentaryFallbackCount += 1;
+      aiMetrics.commentaryProviderCounts.fallback += 1;
+      continue;
+    }
+
+    const validation = validateCommentaryLine(candidate, item.ball, item.context);
+    if (!validation.valid) {
+      rejected.set(item.seq, validation.reason);
+      aiMetrics.commentaryRejectedCount += 1;
+      aiMetrics.commentaryFallbackCount += 1;
+      aiMetrics.commentaryProviderCounts.fallback += 1;
+      logAIEvent('warn', 'commentary_line_rejected', {
+        feature: 'commentary_batch',
+        provider: usedProvider,
+        seq: item.seq,
+        reason: validation.reason,
+      });
+      continue;
+    }
+
+    results.set(item.seq, { commentary: validation.clean, provider: usedProvider });
+    aiMetrics.commentaryAiCount += 1;
+    aiMetrics.commentaryProviderCounts[usedProvider] =
+      (aiMetrics.commentaryProviderCounts[usedProvider] || 0) + 1;
+  }
+
+  return { results, rejected, provider: usedProvider };
+}
+
+/**
+ * Non-blocking batch accumulator for live ball AI commentary.
+ * Flushes when batchSize items accumulate or after maxWaitMs, whichever comes first.
+ */
+class CommentaryBatcher {
+  constructor({
+    batchSize = env.commentaryBatchSize,
+    maxWaitMs = env.commentaryBatchMaxWaitMs,
+    onResult = null,
+    generator = generateBatchedBallCommentary,
+  } = {}) {
+    this.batchSize = Math.min(6, Math.max(1, Number(batchSize) || 3));
+    this.maxWaitMs = Math.max(50, Number(maxWaitMs) || 8000);
+    this.onResult = onResult;
+    this.generator = generator;
+    this.queue = [];
+    this.timer = null;
+    this.flushing = false;
+  }
+
+  getPendingCount() {
+    return this.queue.length;
+  }
+
+  enqueue(item) {
+    if (!item || item.seq === undefined || item.seq === null) return;
+    this.queue.push(item);
+
+    if (this.queue.length >= this.batchSize) {
+      this._clearTimer();
+      // Never block caller; flush asynchronously
+      Promise.resolve().then(() => this.flush());
+      return;
+    }
+
+    if (!this.timer) {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.flush();
+      }, this.maxWaitMs);
+      if (typeof this.timer.unref === 'function') {
+        this.timer.unref();
+      }
+    }
+  }
+
+  _clearTimer() {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
+  async flush({ drainAll = false } = {}) {
+    if (this.flushing || this.queue.length === 0) return null;
+    this._clearTimer();
+    this.flushing = true;
+    let lastSummary = null;
+
+    try {
+      do {
+        const batch = this.queue.splice(0, this.batchSize);
+        if (batch.length === 0) break;
+
+        try {
+          const summary = await this.generator(batch);
+          lastSummary = summary;
+          if (this.onResult && summary?.results) {
+            for (const item of batch) {
+              const hit = summary.results.get(item.seq);
+              if (hit) {
+                try {
+                  await this.onResult(item, hit);
+                } catch (err) {
+                  logAIEvent('warn', 'commentary_on_result_error', {
+                    feature: 'commentary_batch',
+                    seq: item.seq,
+                    errorCategory: err?.name || 'CALLBACK_ERROR',
+                  });
+                }
+              }
+            }
+          }
+        } catch (err) {
+          logAIEvent('warn', 'commentary_batch_error', {
+            feature: 'commentary_batch',
+            batchSize: batch.length,
+            errorCategory: err?.name || 'BATCH_ERROR',
+          });
+        }
+      } while (drainAll && this.queue.length > 0);
+    } finally {
+      this.flushing = false;
+      if (this.queue.length > 0 && !this.timer) {
+        if (this.queue.length >= this.batchSize) {
+          Promise.resolve().then(() => this.flush());
+        } else {
+          this.timer = setTimeout(() => {
+            this.timer = null;
+            this.flush();
+          }, this.maxWaitMs);
+          if (typeof this.timer.unref === 'function') {
+            this.timer.unref();
+          }
+        }
+      }
+    }
+
+    return lastSummary;
+  }
+
+  stop() {
+    this._clearTimer();
+    this.queue = [];
+  }
+}
+
+async function generateBallCommentary(ball, context = {}, options = {}) {
+  const geminiKey =
+    options.apiKeyOverride !== undefined ? options.apiKeyOverride : env.geminiApiKey;
+  if (!geminiKey) {
+    aiMetrics.commentaryFallbackCount += 1;
+    aiMetrics.commentaryProviderCounts.fallback += 1;
+    return null;
+  }
+
+  const facts = buildBallFactsForPrompt(ball, context);
   const prompt = [
     'You are a crisp cricket commentator. Write ONE short engaging sentence (max 22 words) describing ONLY the delivery below.',
-    'Do NOT invent any numbers, statistics, or events not explicitly given.',
+    'Do NOT invent any numbers, statistics, or player names not explicitly given.',
     `Ball facts: ${JSON.stringify(facts)}`,
     'Output ONLY the commentary line with no quotes.',
   ].join('\n');
 
-  return callGemini(prompt, {
+  const raw = await callGemini(prompt, {
     feature: 'commentary',
     priority: 'background',
     maxOutputTokens: 60,
@@ -515,6 +971,30 @@ async function generateBallCommentary(ball, context = {}, options = {}) {
     cacheTtlMs: 10 * 60 * 1000,
     ...options,
   });
+
+  if (!raw) {
+    aiMetrics.commentaryFallbackCount += 1;
+    aiMetrics.commentaryProviderCounts.fallback += 1;
+    return null;
+  }
+
+  const validation = validateCommentaryLine(raw, ball, context);
+  if (!validation.valid) {
+    aiMetrics.commentaryRejectedCount += 1;
+    aiMetrics.commentaryFallbackCount += 1;
+    aiMetrics.commentaryProviderCounts.fallback += 1;
+    logAIEvent('warn', 'commentary_line_rejected', {
+      feature: 'commentary',
+      provider: 'gemini',
+      seq: ball.seq,
+      reason: validation.reason,
+    });
+    return null;
+  }
+
+  aiMetrics.commentaryAiCount += 1;
+  aiMetrics.commentaryProviderCounts.gemini += 1;
+  return validation.clean;
 }
 
 function buildStructuredMatchContext(match, balls) {
@@ -980,14 +1460,18 @@ module.exports = {
   MAX_QUESTION_LENGTH,
   MAX_CHAT_LENGTH,
   GeminiRateLimiter,
+  CommentaryBatcher,
   parseRetryAfterMs,
   estimateTokens,
   classifyHttpStatus,
   getAIStatus,
   resetAIMetrics,
   callGemini,
+  callGroq,
   testGeminiConnectivity,
+  validateCommentaryLine,
   generateBallCommentary,
+  generateBatchedBallCommentary,
   generateWinProbabilityInsight,
   answerMatchQuestion,
   moderateChatMessage,

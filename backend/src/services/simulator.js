@@ -29,6 +29,7 @@ class MatchSimulator {
       onMatchReset: null, // (matchId) => void
       onWinProbability: null, // (winProbPayload) => void
       enhanceCommentary: null, // async (ballDoc, context) => string | null (non-blocking)
+      enqueueCommentary: null, // (item) => void (synchronous non-blocking batch enqueue)
       enhanceWinInsight: null, // async (winProbSnapshot) => string | null (non-blocking)
     };
   }
@@ -447,16 +448,29 @@ class MatchSimulator {
           .catch((err) => console.error('[SIM] Innings summary error:', err.message));
       }
 
-      // Enhance commentary with Gemini asynchronously (never blocks scoreboard)
-      if (this.hooks.enhanceCommentary) {
+      // Enhance commentary asynchronously (never blocks scoreboard / ball broadcast)
+      const commentaryContext = {
+        battingTeam: context.battingTeam,
+        bowlingTeam: context.bowlingTeam,
+        totalRuns: meta.newTotalRuns,
+        totalWickets: meta.newTotalWickets,
+        oversDisplay: meta.newOversDisplay,
+      };
+      if (this.hooks.enqueueCommentary) {
+        try {
+          this.hooks.enqueueCommentary({
+            matchId,
+            ballDocId: savedDoc._id,
+            seq: savedBall.seq,
+            ball: savedBall,
+            context: commentaryContext,
+          });
+        } catch {
+          // Never allow commentary enqueue failure to interrupt live scoring
+        }
+      } else if (this.hooks.enhanceCommentary) {
         this.hooks
-          .enhanceCommentary(savedBall, {
-            battingTeam: context.battingTeam,
-            bowlingTeam: context.bowlingTeam,
-            totalRuns: meta.newTotalRuns,
-            totalWickets: meta.newTotalWickets,
-            oversDisplay: meta.newOversDisplay,
-          })
+          .enhanceCommentary(savedBall, commentaryContext)
           .then(async (aiLine) => {
             if (!aiLine) return;
             await Ball.updateOne(

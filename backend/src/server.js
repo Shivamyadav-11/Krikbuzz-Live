@@ -19,8 +19,10 @@ const {
 const simulator = require('./services/simulator');
 const fixtureSyncService = require('./services/fixtureSyncService');
 const { scoreOverPredictions, rescorePendingPredictions } = require('./services/predictionService');
+const Match = require('./models/Match');
+const Ball = require('./models/Ball');
 const {
-  generateBallCommentary,
+  CommentaryBatcher,
   generateWinProbabilityInsight,
   generateAndStoreInningsSummary,
 } = require('./services/aiService');
@@ -33,6 +35,25 @@ async function startServer() {
   const httpServer = http.createServer(app);
 
   await initWebSocketServer(httpServer);
+
+  const commentaryBatcher = new CommentaryBatcher({
+    onResult: async (item, { commentary }) => {
+      await Ball.updateOne(
+        { _id: item.ballDocId },
+        { $set: { commentary, aiEnhanced: true } }
+      );
+      await Match.updateOne(
+        { matchId: item.matchId, 'metadata.lastSeq': item.seq },
+        { $set: { 'metadata.lastCommentary': commentary } }
+      );
+      broadcastBallUpdate(item.matchId, {
+        matchId: item.matchId,
+        seq: item.seq,
+        commentary,
+        aiEnhanced: true,
+      });
+    },
+  });
 
   simulator.registerHooks({
     onBall: (ballEvent) => {
@@ -62,8 +83,8 @@ async function startServer() {
     onWinProbability: (winProb) => {
       broadcastWinProbability(winProb.matchId, winProb);
     },
-    enhanceCommentary: async (ballDoc, context) => {
-      return generateBallCommentary(ballDoc, context);
+    enqueueCommentary: (item) => {
+      commentaryBatcher.enqueue(item);
     },
     enhanceWinInsight: async (winProbSnapshot) => {
       return generateWinProbabilityInsight(winProbSnapshot);
@@ -91,6 +112,7 @@ async function startServer() {
   const shutdown = async (signal) => {
     console.log(`[SERVER] ${signal} received, shutting down gracefully...`);
     fixtureSyncService.stopScheduler();
+    commentaryBatcher.stop();
     simulator.stopAll();
     await closeWebSocketServer();
     await closeRedis();

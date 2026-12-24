@@ -1,5 +1,5 @@
-const mongoose = require('mongoose');
 const env = require('./env');
+const mongoose = require('mongoose');
 
 async function connectDB(uri = env.mongoUri) {
   mongoose.set('strictQuery', true);

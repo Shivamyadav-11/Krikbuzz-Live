@@ -1,10 +1,17 @@
 const dotenv = require('dotenv');
 const path = require('path');
+const { configureDns } = require('./dns');
 
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const nodeEnv = process.env.NODE_ENV || 'development';
 const isProduction = nodeEnv === 'production';
+
+// Apply DNS configuration before any Mongoose/SRV connection initializes
+const dnsResult = configureDns({
+  rawServers: process.env.DNS_SERVERS,
+  isProduction,
+});
 
 if (isProduction) {
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 32) {
@@ -22,6 +29,8 @@ const env = {
   nodeEnv,
   isProduction,
   mongoUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/krikbuzz_live',
+  dnsServers: dnsResult.servers,
+  dnsSource: dnsResult.source,
   jwtSecret: process.env.JWT_SECRET || 'krikbuzz_dev_secret_change_me',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',

@@ -1,5 +1,5 @@
-const { connectDB, disconnectDB } = require('../config/db');
 const env = require('../config/env');
+const { connectDB, disconnectDB } = require('../config/db');
 const User = require('../models/User');
 
 async function seedAdmin() {

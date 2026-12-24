@@ -1,5 +1,5 @@
-const mongoose = require('mongoose');
 const env = require('../config/env');
+const mongoose = require('mongoose');
 const { connectDB, disconnectDB } = require('../config/db');
 const { initRedis, closeRedis } = require('../config/redis');
 const fixtureSyncService = require('../services/fixtureSyncService');

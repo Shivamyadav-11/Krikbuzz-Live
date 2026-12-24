@@ -1,5 +1,5 @@
-const http = require('http');
 const env = require('./config/env');
+const http = require('http');
 const { connectDB, disconnectDB } = require('./config/db');
 const { initRedis, closeRedis } = require('./config/redis');
 const createApp = require('./app');

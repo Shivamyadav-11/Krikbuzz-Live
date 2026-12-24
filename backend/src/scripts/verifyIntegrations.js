@@ -1,5 +1,5 @@
-const mongoose = require('mongoose');
 const env = require('../config/env');
+const mongoose = require('mongoose');
 const { initRedis, createRedisDuplicate, closeRedis } = require('../config/redis');
 const { testGeminiConnectivity } = require('../services/aiService');
 

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Bot, ClipboardList, MessageSquare, RefreshCw, Sparkles, Target, Trophy } from 'lucide-react';
 import { useMatch } from '../context/MatchContext';
 import ScoreboardBanner from '../components/ScoreboardBanner';
+import WinProbabilityCard from '../components/WinProbabilityCard';
 import CommentaryFeed from '../components/CommentaryFeed';
 import OverRunChart from '../components/OverRunChart';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -17,6 +18,8 @@ export default function LiveMatchPage() {
     balls,
     scorecard,
     inningsSummaries,
+    winProbability,
+    winProbHistory,
     loading,
     error,
     lastScorePulse,
@@ -93,6 +96,12 @@ export default function LiveMatchPage() {
         lastScorePulse={lastScorePulse}
         wicketAlertsEnabled={wicketAlertsEnabled}
         onEnableAlerts={enableWicketAlerts}
+      />
+
+      <WinProbabilityCard
+        match={match}
+        winProbability={winProbability}
+        history={winProbHistory}
       />
 
       <div className="flex flex-wrap gap-2">

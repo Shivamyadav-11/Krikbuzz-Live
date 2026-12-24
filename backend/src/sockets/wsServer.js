@@ -217,6 +217,11 @@ function broadcastMatchReset(matchId) {
   ioInstance.to(`match:${matchId}`).emit('match_reset', { matchId });
 }
 
+function broadcastWinProbability(matchId, payload) {
+  if (!ioInstance || !payload) return;
+  ioInstance.to(`match:${matchId}`).emit('win_probability', payload);
+}
+
 async function closeWebSocketServer() {
   if (ioInstance) {
     await new Promise((resolve) => ioInstance.close(() => resolve()));
@@ -235,5 +240,6 @@ module.exports = {
   broadcastMatchStatus,
   broadcastInningsSummary,
   broadcastMatchReset,
+  broadcastWinProbability,
   closeWebSocketServer,
 };

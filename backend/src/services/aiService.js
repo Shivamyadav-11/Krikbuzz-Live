@@ -564,6 +564,35 @@ async function generateAndStoreInningsSummary(match, inningsNumber) {
   return record;
 }
 
+async function generateWinProbabilityInsight(snapshot, options = {}) {
+  if (!options.apiKeyOverride && !env.geminiApiKey) return null;
+  if (!snapshot || !snapshot.teamAName || !snapshot.teamBName) return null;
+
+  const prompt = [
+    'You are a concise cricket match analyst. Write ONE short sentence (max 24 words) explaining the pre-calculated win probability below.',
+    'STRICT RULES:',
+    '- Use the EXACT percentages and stats provided. DO NOT recalculate or invent any numbers.',
+    '- Output ONLY the sentence with no quotes.',
+    JSON.stringify({
+      teamA: snapshot.teamAName,
+      teamAProbability: `${snapshot.teamAProbability}%`,
+      teamB: snapshot.teamBName,
+      teamBProbability: `${snapshot.teamBProbability}%`,
+      phase: snapshot.phase,
+      situation: snapshot.situation,
+      factors: snapshot.factors,
+    }),
+  ].join('\n');
+
+  return callGemini(prompt, {
+    maxOutputTokens: 65,
+    temperature: 0.3,
+    timeoutMs: Math.min(env.geminiTimeoutMs, 4500),
+    maxRetries: 0,
+    ...options,
+  });
+}
+
 module.exports = {
   MAX_QUESTION_LENGTH,
   MAX_CHAT_LENGTH,
@@ -571,6 +600,7 @@ module.exports = {
   resetAIMetrics,
   callGemini,
   generateBallCommentary,
+  generateWinProbabilityInsight,
   answerMatchQuestion,
   moderateChatMessage,
   generateAndStoreInningsSummary,

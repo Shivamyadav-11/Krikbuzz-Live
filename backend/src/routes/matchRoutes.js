@@ -5,6 +5,7 @@ const {
   getMatchBalls,
   getScorecard,
   getInningsSummary,
+  getWinProbability,
   simulateMatch,
 } = require('../controllers/matchController');
 const {
@@ -25,6 +26,7 @@ router.get('/:id', getMatch);
 router.get('/:id/balls', getMatchBalls);
 router.get('/:id/scorecard', getScorecard);
 router.get('/:id/summary', getInningsSummary);
+router.get('/:id/win-probability', getWinProbability);
 router.get('/:id/leaderboard', getMatchLeaderboard);
 router.get('/:id/chat', getMessages);
 

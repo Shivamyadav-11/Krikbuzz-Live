@@ -1,9 +1,14 @@
 const Match = require('../models/Match');
 const Ball = require('../models/Ball');
 const Prediction = require('../models/Prediction');
+const WinProbability = require('../models/WinProbability');
 const env = require('../config/env');
 const { DEMO_MATCH_CONFIG, SECONDARY_MATCH_CONFIG } = require('./matchData');
 const { deriveNextDeliveryContext, buildDeliveryFromOutcome } = require('./scoringEngine');
+const {
+  calculateWinProbability,
+  saveWinProbabilitySnapshot,
+} = require('./winProbabilityService');
 
 class MatchSimulator {
   constructor() {
@@ -15,7 +20,9 @@ class MatchSimulator {
       onInningsEnd: null, // async (matchObj, innings) => void
       onMatchStatus: null, // (matchObj) => void
       onMatchReset: null, // (matchId) => void
+      onWinProbability: null, // (winProbPayload) => void
       enhanceCommentary: null, // async (ballDoc, context) => string | null (non-blocking)
+      enhanceWinInsight: null, // async (winProbSnapshot) => string | null (non-blocking)
     };
   }
 
@@ -174,6 +181,7 @@ class MatchSimulator {
       }
     );
     await Prediction.deleteMany({ matchId: 'demo', status: 'PENDING' });
+    await WinProbability.deleteMany({ matchId: 'demo' });
     if (this.hooks.onMatchReset) {
       this.hooks.onMatchReset('demo');
     }
@@ -323,6 +331,42 @@ class MatchSimulator {
         this.hooks.onBall(eventPayload, updatedMatch, meta);
       }
 
+      // Calculate & persist win probability using already-loaded balls + new delivery
+      const winProb = calculateWinProbability(updatedMatch, [...existingBalls, savedBall]);
+      const savedWinProb = await saveWinProbabilitySnapshot(winProb);
+      const emitWinProb = savedWinProb || winProb;
+
+      if (this.hooks.onWinProbability) {
+        this.hooks.onWinProbability(emitWinProb);
+      }
+
+      // Enhance win insight asynchronously on major events only (wicket, 4, 6, over end, innings end)
+      const isMajorEvent =
+        savedBall.wickets > 0 ||
+        savedBall.runs === 4 ||
+        savedBall.runs === 6 ||
+        meta.overCompleted ||
+        meta.inningsEnded;
+      if (isMajorEvent && savedWinProb && this.hooks.enhanceWinInsight) {
+        this.hooks
+          .enhanceWinInsight(savedWinProb)
+          .then(async (aiInsight) => {
+            if (!aiInsight) return;
+            await WinProbability.updateOne(
+              { _id: savedWinProb._id },
+              { $set: { insight: aiInsight, insightSource: 'gemini-grounded' } }
+            );
+            if (this.hooks.onWinProbability) {
+              this.hooks.onWinProbability({
+                ...savedWinProb,
+                insight: aiInsight,
+                insightSource: 'gemini-grounded',
+              });
+            }
+          })
+          .catch(() => {});
+      }
+
       // Score predictions asynchronously when an over completes
       if (meta.overCompleted && this.hooks.onOverComplete) {
         this.hooks
@@ -396,6 +440,7 @@ class MatchSimulator {
 
     await Ball.deleteMany({ matchId });
     await Prediction.deleteMany({ matchId });
+    await WinProbability.deleteMany({ matchId });
 
     const updated = await Match.findOneAndUpdate(
       { matchId },

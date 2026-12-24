@@ -3,6 +3,11 @@ const Ball = require('../models/Ball');
 const { AppError } = require('../middleware/errorHandler');
 const { computeMatchScorecard } = require('../services/scoringEngine');
 const { generateAndStoreInningsSummary } = require('../services/aiService');
+const {
+  calculateWinProbability,
+  saveWinProbabilitySnapshot,
+  getWinProbabilityHistory,
+} = require('../services/winProbabilityService');
 const simulator = require('../services/simulator');
 
 function sanitizeMatch(match) {
@@ -176,11 +181,47 @@ async function simulateMatch(req, res, next) {
   }
 }
 
+async function getWinProbability(req, res, next) {
+  try {
+    const matchId = req.params.id;
+    const match = await Match.findOne({ matchId }).lean();
+    if (!match) {
+      throw new AppError(404, `Match "${matchId}" not found`);
+    }
+
+    const historyLimit = req.query.limit ? Number(req.query.limit) : 120;
+    const history = await getWinProbabilityHistory(matchId, historyLimit);
+    const latestSnap = history.length > 0 ? history[history.length - 1] : null;
+    const lastSeq = Number(match.metadata?.lastSeq || 0);
+
+    // Avoid redundant recalculation if stored snapshot already matches latest seq
+    let current = latestSnap;
+    if (!current || current.seq < lastSeq) {
+      const balls = await Ball.find({ matchId }).sort({ seq: 1 }).lean();
+      current = calculateWinProbability(match, balls);
+      const saved = await saveWinProbabilitySnapshot(current);
+      if (saved) {
+        history.push(saved);
+        current = saved;
+      }
+    }
+
+    return res.status(200).json({
+      matchId,
+      current,
+      history,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   listMatches,
   getMatch,
   getMatchBalls,
   getScorecard,
   getInningsSummary,
+  getWinProbability,
   simulateMatch,
 };

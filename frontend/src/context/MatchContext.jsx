@@ -35,6 +35,8 @@ export function MatchProvider({ children }) {
   const [chatMessages, setChatMessages] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
   const [inningsSummaries, setInningsSummaries] = useState([]);
+  const [winProbability, setWinProbability] = useState(null);
+  const [winProbHistory, setWinProbHistory] = useState([]);
   const [connectionState, setConnectionState] = useState('connecting');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -174,12 +176,13 @@ export function MatchProvider({ children }) {
       seenChatIdsRef.current = new Set();
 
       try {
-        const [matchRes, ballsRes, scRes, chatRes, lbRes] = await Promise.all([
+        const [matchRes, ballsRes, scRes, chatRes, lbRes, wpRes] = await Promise.all([
           matchAPI.get(matchId),
           matchAPI.balls(matchId, 0),
           matchAPI.scorecard(matchId).catch(() => null),
           matchAPI.chatHistory(matchId).catch(() => ({ messages: [] })),
           matchAPI.leaderboard(matchId).catch(() => ({ leaderboard: [] })),
+          matchAPI.winProbability(matchId).catch(() => null),
         ]);
 
         const loadedMatch = matchRes?.match || matchRes;
@@ -214,6 +217,8 @@ export function MatchProvider({ children }) {
             ? lbRes
             : [];
         setLeaderboard(loadedLb);
+        setWinProbability(wpRes?.current || null);
+        setWinProbHistory(Array.isArray(wpRes?.history) ? wpRes.history : []);
         setLastUpdatedAt(new Date().toISOString());
       } catch (err) {
         const offline = readOfflineCache(matchId);
@@ -327,6 +332,24 @@ export function MatchProvider({ children }) {
       loadMatchData(activeMatchId);
     });
 
+    socket.on('win_probability', (wp) => {
+      if (!wp || (wp.matchId && wp.matchId !== activeMatchId)) return;
+      setWinProbability(wp);
+      setWinProbHistory((prev) => {
+        const key = wp.stateKey || `${wp.innings}-${wp.over}-${wp.ball}-${wp.seq}`;
+        const existingIdx = prev.findIndex(
+          (item) => (item.stateKey || `${item.innings}-${item.over}-${item.ball}-${item.seq}`) === key
+        );
+        if (existingIdx >= 0) {
+          const copy = [...prev];
+          copy[existingIdx] = wp;
+          return copy;
+        }
+        const next = [...prev, wp].sort((a, b) => (a.seq || 0) - (b.seq || 0));
+        return next.length > 150 ? next.slice(next.length - 150) : next;
+      });
+    });
+
     return () => {
       socket.disconnect();
       socketRef.current = null;
@@ -361,6 +384,8 @@ export function MatchProvider({ children }) {
         chatMessages,
         leaderboard,
         inningsSummaries,
+        winProbability,
+        winProbHistory,
         connectionState,
         loading,
         error,

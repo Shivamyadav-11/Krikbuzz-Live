@@ -35,6 +35,12 @@ Krikbuzz Live is a production-quality, full-stack real-time cricket match centre
   - **Ball-by-ball commentary**: short, stat-accurate line generated asynchronously after each delivery (never blocks live feed; deterministic fallback always present).
   - **Ask the Match**: structured match context built directly from MongoDB before calling Gemini (never invents stats; explicitly reports unavailable data). Includes optional voice input in the browser.
   - **Innings Summary**: concise summary with 3 key highlights when an innings concludes.
+- **AI-Powered Live Win Probability**
+  - Deterministic, cricket-aware win probability engine (`T20`, `ODI`, `Test`, `Super Over`) always summing to **100%**.
+  - Accounts for score, wickets, overs completed/remaining, CRR, RRR, target, wickets in hand, recent batting/bowling momentum, and partnership runs.
+  - Handles Powerplay, Middle Overs, Death Overs, Innings Break, Completed/Tied matches, Super Overs, and missing data gracefully.
+  - Real-time Socket.IO `win_probability` updates, smooth animated probability bar, team crests, Recharts trend chart, and deduplicated MongoDB snapshot history (`winprobabilities`).
+  - Optional Gemini natural-language insight strictly explaining pre-calculated percentages (never invents probabilities).
 - **Bonus & Product Quality (M7)**
   - Responsive mobile-first dark-navy/live-green sports dashboard.
   - Interactive runs-per-over bar chart (Recharts) highlighting wicket overs.
@@ -159,6 +165,7 @@ npm run test:backend
 | `GET` | `/api/matches/:id/balls?since=<seq>` | Public | `{ "balls": [] }` with `seq > since` ascending |
 | `GET` | `/api/matches/:id/scorecard` | Public | Full batting/bowling scorecard derived from stored balls |
 | `GET` | `/api/matches/:id/summary` | Public | AI/grounded innings summaries with 3 highlights |
+| `GET` | `/api/matches/:id/win-probability` | Public | Live win probability (`teamA + teamB === 100%`) and snapshot history |
 | `POST` | `/api/matches/:id/predictions` | JWT | `{ innings, over, bucket }` (`0-5`, `6-10`, `11+`) |
 | `GET` | `/api/matches/:id/predictions` | JWT | Current user's predictions |
 | `GET` | `/api/matches/:id/leaderboard` | Public | Ranked leaderboard |
@@ -171,12 +178,15 @@ npm run test:backend
 | `GET` | `/api/admin/moderation` | **ADMIN** | Rejected chat moderation logs |
 
 **WebSocket Endpoint:** `ws://localhost:5000/ws?matchId=demo&since=<seq>` (Socket.IO `path: '/ws'`).
+Emits events: `ball`, `win_probability`, `chat_message`, `leaderboard_update`, `match_status`, `innings_summary`, and `match_reset`.
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for system diagrams, win probability modeling details, and MongoDB index design.
 
 ---
 
 ## Verified Test Results & Load Benchmarks
 
-- **Backend test suite** (`npm test --prefix backend`): **21/21 passed** (`scoringEngine`, `predictions`, `aiService`, `redisRateLimit`, `api`, `ws`).
+- **Backend test suite** (`npm test --prefix backend`): **31/31 passed** (`scoringEngine`, `predictions`, `winProbability`, `aiService`, `redisRateLimit`, `api`, `ws`).
 - **Frontend production build** (`npm run build --prefix frontend`): **PASS** (`dist/index.html`, CSS, JS bundles).
 - **Progressive WebSocket Load Test** (local loopback, in-memory Socket.IO adapter, single machine hosting server + all clients; *not* a claim of 100K production capacity):
 

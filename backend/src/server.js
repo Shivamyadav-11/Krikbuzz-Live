@@ -10,12 +10,14 @@ const {
   broadcastMatchStatus,
   broadcastInningsSummary,
   broadcastMatchReset,
+  broadcastWinProbability,
   closeWebSocketServer,
 } = require('./sockets/wsServer');
 const simulator = require('./services/simulator');
 const { scoreOverPredictions } = require('./services/predictionService');
 const {
   generateBallCommentary,
+  generateWinProbabilityInsight,
   generateAndStoreInningsSummary,
 } = require('./services/aiService');
 
@@ -50,8 +52,14 @@ async function startServer() {
     onMatchReset: (matchId) => {
       broadcastMatchReset(matchId);
     },
+    onWinProbability: (winProb) => {
+      broadcastWinProbability(winProb.matchId, winProb);
+    },
     enhanceCommentary: async (ballDoc, context) => {
       return generateBallCommentary(ballDoc, context);
+    },
+    enhanceWinInsight: async (winProbSnapshot) => {
+      return generateWinProbabilityInsight(winProbSnapshot);
     },
   });
 

@@ -46,6 +46,7 @@ export const matchAPI = {
     api.get(`/api/matches/${id}/balls`, { params: { since } }).then((r) => r.data),
   scorecard: (id) => api.get(`/api/matches/${id}/scorecard`).then((r) => r.data),
   summary: (id) => api.get(`/api/matches/${id}/summary`).then((r) => r.data),
+  winProbability: (id) => api.get(`/api/matches/${id}/win-probability`).then((r) => r.data),
   predictions: (id) => api.get(`/api/matches/${id}/predictions`).then((r) => r.data),
   submitPrediction: (id, payload) =>
     api.post(`/api/matches/${id}/predictions`, payload).then((r) => r.data),

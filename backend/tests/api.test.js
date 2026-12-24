@@ -10,6 +10,7 @@ const Match = require('../src/models/Match');
 const Ball = require('../src/models/Ball');
 const Prediction = require('../src/models/Prediction');
 const Chat = require('../src/models/Chat');
+const WinProbability = require('../src/models/WinProbability');
 const simulator = require('../src/services/simulator');
 const { scoreOverPredictions } = require('../src/services/predictionService');
 const { chatRateLimiter } = require('../src/middleware/rateLimit');
@@ -30,6 +31,7 @@ test.before(async () => {
     Ball.deleteMany({}),
     Prediction.deleteMany({}),
     Chat.deleteMany({}),
+    WinProbability.deleteMany({}),
   ]);
   chatRateLimiter.reset();
 
@@ -264,4 +266,20 @@ test('Fan chat moderation rejects abusive content with 422 and enforces 5 msg / 
   const history = await request(server).get('/api/matches/demo/chat');
   assert.equal(history.status, 200);
   assert.equal(history.body.messages.some((m) => /fucking/i.test(m.text)), false);
+});
+
+test('GET /api/matches/:id/win-probability returns valid 100%-sum probability and avoids duplicate snapshots', async () => {
+  const wp1 = await request(server).get('/api/matches/demo/win-probability');
+  assert.equal(wp1.status, 200);
+  assert.ok(wp1.body.current);
+  assert.equal(
+    wp1.body.current.teamAProbability + wp1.body.current.teamBProbability,
+    100
+  );
+  const countAfterFirst = wp1.body.history.length;
+
+  // Calling again without any new delivery must NOT create a duplicate snapshot
+  const wp2 = await request(server).get('/api/matches/demo/win-probability');
+  assert.equal(wp2.status, 200);
+  assert.equal(wp2.body.history.length, countAfterFirst);
 });

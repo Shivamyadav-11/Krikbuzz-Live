@@ -92,14 +92,21 @@ export default function AdminDashboardPage() {
       {feedback.text && (
         <div
           role="alert"
-          className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-xs font-medium ${
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-xs font-medium ${
             feedback.type === 'success'
               ? 'border-live-bright/40 bg-live-bright/10 text-live-glow'
               : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
           }`}
         >
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          {feedback.text}
+          <span className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {feedback.text}
+          </span>
+          {feedback.type === 'error' && (
+            <button type="button" onClick={loadAll} className="btn-secondary !px-3 !text-xs">
+              Retry
+            </button>
+          )}
         </div>
       )}
 
@@ -267,7 +274,7 @@ export default function AdminDashboardPage() {
                     </span>
                   </div>
                   <p className="mt-1 text-slate-300">{m.text}</p>
-                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
                     <span>{m.moderationReason || 'Policy violation'}</span>
                     <span>{formatTimeWithSeconds(m.timestamp)}</span>
                   </div>

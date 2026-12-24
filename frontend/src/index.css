@@ -9,6 +9,19 @@
     min-height: 100%;
     background-color: #050b18;
     color: #f1f5f9;
+    overflow-x: hidden;
+  }
+
+  /* High-contrast visible focus ring for keyboard navigation */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid #34d399;
+    outline-offset: 2px;
+    border-radius: 0.5rem;
   }
 
   * {
@@ -41,19 +54,19 @@
   }
 
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-live-bright px-4 py-2.5 text-sm font-semibold text-navy-950 transition-all duration-150 hover:bg-live-glow active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-live-bright px-4 py-2.5 text-sm font-semibold text-navy-950 transition-all duration-150 hover:bg-live-glow active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-navy-500/80 bg-navy-800 px-4 py-2.5 text-sm font-semibold text-slate-100 transition-all duration-150 hover:border-slate-400/60 hover:bg-navy-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-navy-500/80 bg-navy-800 px-4 py-2.5 text-sm font-semibold text-slate-100 transition-all duration-150 hover:border-slate-400/60 hover:bg-navy-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-sm font-semibold text-rose-300 transition-all duration-150 hover:bg-rose-500/25 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-sm font-semibold text-rose-200 transition-all duration-150 hover:bg-rose-500/25 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .input-field {
-    @apply w-full rounded-xl border border-navy-600 bg-navy-950/80 px-4 py-2.5 text-sm text-slate-100 placeholder-slate-400 outline-none transition-colors focus:border-live-bright focus:ring-2 focus:ring-live-bright/20;
+    @apply min-h-[44px] w-full rounded-xl border border-navy-600 bg-navy-950/80 px-4 py-2.5 text-sm text-slate-100 placeholder-slate-400 outline-none transition-colors focus:border-live-bright focus:ring-2 focus:ring-live-bright/30;
   }
 
   .badge-live {

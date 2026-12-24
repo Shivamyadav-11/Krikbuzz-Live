@@ -21,6 +21,7 @@ export default function PredictionsPage() {
   const [selectedBucket, setSelectedBucket] = useState('6-10');
   const [targetOver, setTargetOver] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
 
@@ -58,11 +59,12 @@ export default function PredictionsPage() {
       return;
     }
     setLoading(true);
+    setLoadError('');
     try {
       const data = await matchAPI.predictions(id);
       setPredictions(Array.isArray(data?.predictions) ? data.predictions : []);
-    } catch {
-      // Ignore error
+    } catch (err) {
+      setLoadError(err.friendlyMessage || 'Could not load your predictions.');
     } finally {
       setLoading(false);
     }
@@ -169,9 +171,9 @@ export default function PredictionsPage() {
             <form onSubmit={handleSubmit} className="mt-5 space-y-5">
               <div>
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                  <span className="block text-xs font-bold uppercase tracking-wider text-slate-300">
                     Currently Open Over (Cycle {currentCycle})
-                  </label>
+                  </span>
                   <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
                     <Lock className="h-3 w-3" />
                     Locks before first ball of Over {nextOpenOver}
@@ -201,28 +203,29 @@ export default function PredictionsPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-400">
+              <fieldset>
+                <legend className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-300">
                   Predicted Runs Bucket
-                </label>
+                </legend>
                 <div className="grid gap-3 sm:grid-cols-3">
                   {BUCKETS.map((bucket) => (
                     <button
                       key={bucket.id}
                       type="button"
+                      aria-pressed={selectedBucket === bucket.id}
                       onClick={() => setSelectedBucket(bucket.id)}
-                      className={`rounded-2xl border p-4 text-left transition ${
+                      className={`min-h-[44px] rounded-2xl border p-4 text-left transition ${
                         selectedBucket === bucket.id
                           ? 'border-live-bright bg-live-bright/15 ring-1 ring-live-bright/40'
                           : 'border-navy-600 bg-navy-950/60 hover:border-navy-500'
                       }`}
                     >
                       <div className="text-lg font-extrabold text-white">{bucket.label}</div>
-                      <div className="mt-1 text-xs text-slate-400">{bucket.desc}</div>
+                      <div className="mt-1 text-xs text-slate-300">{bucket.desc}</div>
                     </button>
                   ))}
                 </div>
-              </div>
+              </fieldset>
 
               {feedback.text && (
                 <div
@@ -272,6 +275,16 @@ export default function PredictionsPage() {
           <h3 className="mt-6 text-sm font-bold text-white">Your Predictions</h3>
           {loading ? (
             <LoadingSpinner label="Loading your predictions..." />
+          ) : loadError ? (
+            <div
+              role="alert"
+              className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
+            >
+              <span>{loadError}</span>
+              <button type="button" onClick={loadPredictions} className="btn-secondary !px-3 !text-xs">
+                Retry
+              </button>
+            </div>
           ) : !isAuthenticated ? (
             <p className="mt-2 text-xs text-slate-400">Login to track your prediction history.</p>
           ) : predictions.length === 0 ? (

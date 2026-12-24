@@ -11,25 +11,33 @@ export default function Layout({ children }) {
             'radial-gradient(ellipse 80% 45% at 50% -10%, rgba(16, 185, 129, 0.12), transparent 60%), radial-gradient(ellipse 60% 40% at 85% 20%, rgba(30, 64, 175, 0.14), transparent 55%)',
         }}
       />
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-xl focus:bg-live-bright focus:px-4 focus:py-2.5 focus:text-sm focus:font-bold focus:text-navy-950"
+      >
+        Skip to main content
+      </a>
       <Navbar />
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">{children}</main>
-      <footer className="border-t border-navy-800 bg-navy-950/90 py-5 text-xs text-slate-400">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 sm:flex-row sm:px-6">
-          <p>
-            <span className="font-semibold text-slate-200">Krikbuzz Live</span> — Real-Time
+      <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-3 py-5 sm:px-6 sm:py-6">
+        {children}
+      </main>
+      <footer className="border-t border-navy-800 bg-navy-950/90 py-5 text-xs text-slate-300">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-3 sm:flex-row sm:px-6">
+          <p className="text-center sm:text-left">
+            <span className="font-semibold text-white">Krikbuzz Live</span> — Real-Time
             AI-Powered Cricket Match Centre
           </p>
-          <div className="flex items-center gap-4">
-            <Link to="/match/demo" className="hover:text-live-glow">
+          <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-2">
+            <Link to="/match/demo" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
               Live Demo
             </Link>
-            <Link to="/match/demo/ask" className="hover:text-live-glow">
+            <Link to="/match/demo/ask" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
               Ask AI
             </Link>
-            <Link to="/match/demo/predictions" className="hover:text-live-glow">
+            <Link to="/match/demo/predictions" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
               Predictions
             </Link>
-            <Link to="/admin" className="hover:text-live-glow">
+            <Link to="/admin" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
               Admin
             </Link>
           </div>

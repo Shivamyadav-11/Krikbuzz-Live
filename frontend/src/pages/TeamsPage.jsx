@@ -118,53 +118,75 @@ export default function TeamsPage() {
 
       <div className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-500" />
+          <label htmlFor="teams-search" className="sr-only">
+            {tab === 'players' ? 'Search player or team' : 'Search team or country'}
+          </label>
+          <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" aria-hidden="true" />
           <input
+            id="teams-search"
             type="text"
             placeholder={tab === 'players' ? 'Search player or team...' : 'Search team or country...'}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="input-field !py-2 !pl-9 !text-xs"
+            className="input-field !pl-9 !text-xs"
           />
         </div>
-        <input
-          type="text"
-          placeholder="Filter nationality / country"
-          value={country}
-          onChange={(e) => setCountry(e.target.value)}
-          className="input-field !py-2 !text-xs"
-        />
+        <div>
+          <label htmlFor="teams-country" className="sr-only">Filter nationality or country</label>
+          <input
+            id="teams-country"
+            type="text"
+            placeholder="Filter nationality / country"
+            value={country}
+            onChange={(e) => setCountry(e.target.value)}
+            className="input-field !text-xs"
+          />
+        </div>
         {tab === 'players' && (
           <>
-            <select
-              value={format}
-              onChange={(e) => setFormat(e.target.value)}
-              className="input-field !py-2 !text-xs"
-            >
-              <option value="">All Formats</option>
-              <option value="TEST">Test</option>
-              <option value="ODI">ODI</option>
-              <option value="T20I">T20I</option>
-              <option value="IPL">IPL</option>
-            </select>
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              className="input-field !py-2 !text-xs"
-            >
-              <option value="">All Roles</option>
-              <option value="BATTER">Batter</option>
-              <option value="WICKETKEEPER">Wicketkeeper</option>
-              <option value="ALL_ROUNDER">All-Rounder</option>
-              <option value="BOWLER">Bowler</option>
-            </select>
+            <div>
+              <label htmlFor="teams-format" className="sr-only">Filter by format</label>
+              <select
+                id="teams-format"
+                value={format}
+                onChange={(e) => setFormat(e.target.value)}
+                className="input-field !text-xs"
+              >
+                <option value="">All Formats</option>
+                <option value="TEST">Test</option>
+                <option value="ODI">ODI</option>
+                <option value="T20I">T20I</option>
+                <option value="IPL">IPL</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="teams-role" className="sr-only">Filter by playing role</label>
+              <select
+                id="teams-role"
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                className="input-field !text-xs"
+              >
+                <option value="">All Roles</option>
+                <option value="BATTER">Batter</option>
+                <option value="WICKETKEEPER">Wicketkeeper</option>
+                <option value="ALL_ROUNDER">All-Rounder</option>
+                <option value="BOWLER">Bowler</option>
+              </select>
+            </div>
           </>
         )}
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-          {error}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
+        >
+          <span>{error}</span>
+          <button type="button" onClick={loadData} className="btn-secondary !px-3 !text-xs">
+            Retry
+          </button>
         </div>
       )}
 
@@ -213,7 +235,7 @@ export default function TeamsPage() {
                     ))}
                   </div>
                 </div>
-                <ArrowRight className="h-4 w-4 shrink-0 text-slate-500" />
+                <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
               </Link>
             ))}
           </div>

@@ -2,11 +2,12 @@ import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Award, Medal, RefreshCw, Target, Trophy } from 'lucide-react';
 import { useMatch } from '../context/MatchContext';
+import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
 
 export default function LeaderboardPage() {
   const { id = 'demo' } = useParams();
-  const { activeMatchId, setActiveMatchId, leaderboard, refreshLeaderboard } = useMatch();
+  const { activeMatchId, setActiveMatchId, leaderboard, loading, error, refreshLeaderboard, reloadMatch } = useMatch();
 
   useEffect(() => {
     if (id && id !== activeMatchId) setActiveMatchId(id);
@@ -47,7 +48,28 @@ export default function LeaderboardPage() {
         </div>
       </div>
 
-      {leaderboard.length === 0 ? (
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => {
+              reloadMatch();
+              refreshLeaderboard();
+            }}
+            className="btn-secondary !px-3 !text-xs"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {loading && leaderboard.length === 0 ? (
+        <LoadingSpinner label="Loading prediction leaderboard..." />
+      ) : leaderboard.length === 0 ? (
         <EmptyState
           icon={Award}
           title="No Leaderboard Entries Yet"

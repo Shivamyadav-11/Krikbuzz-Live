@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Bell, BellOff, Flame, MapPin, Radio, TrendingUp } from 'lucide-react';
 import { getBallBadge, statusColor } from '../utils/format';
 
@@ -33,12 +34,37 @@ export default function ScoreboardBanner({
     target && ballsLeft > 0 && runsNeeded > 0 ? ((runsNeeded / ballsLeft) * 6).toFixed(2) : null;
 
   const firstInnSummary = scorecard?.innings?.find((i) => i.innings === 1);
+  const prevScoreRef = useRef({ score: match.score ?? 0, wickets: match.wickets ?? 0 });
+  const [scoreAnnouncement, setScoreAnnouncement] = useState('');
+  const [wicketAnnouncement, setWicketAnnouncement] = useState('');
+
+  useEffect(() => {
+    const score = match.score ?? 0;
+    const wickets = match.wickets ?? 0;
+    const prev = prevScoreRef.current;
+    if (wickets > prev.wickets) {
+      setWicketAnnouncement(
+        `Wicket! ${battingTeam} are now ${score} for ${wickets} after ${oversDisplay} overs.`
+      );
+    }
+    if (score !== prev.score || wickets !== prev.wickets) {
+      setScoreAnnouncement(`${battingTeam} ${score} for ${wickets} in ${oversDisplay} overs`);
+    }
+    prevScoreRef.current = { score, wickets };
+  }, [match.score, match.wickets, battingTeam, oversDisplay]);
 
   return (
     <section
-      className="card relative overflow-hidden border-navy-600/80 bg-gradient-to-br from-navy-900 via-navy-800/95 to-navy-900 p-5 sm:p-6"
+      className="card relative overflow-hidden border-navy-600/80 bg-gradient-to-br from-navy-900 via-navy-800/95 to-navy-900 p-4 sm:p-6"
       aria-label="Live scoreboard"
     >
+      {/* Screen-reader live regions ONLY for score and wickets (not chat messages) */}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {scoreAnnouncement}
+      </div>
+      <div className="sr-only" role="alert" aria-live="assertive" aria-atomic="true">
+        {wicketAnnouncement}
+      </div>
       <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-live-bright/10 blur-3xl" />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -74,10 +100,10 @@ export default function ScoreboardBanner({
           <button
             type="button"
             onClick={onEnableAlerts}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
               wicketAlertsEnabled
                 ? 'border-live-bright/40 bg-live-bright/10 text-live-glow'
-                : 'border-navy-600 bg-navy-950/60 text-slate-300 hover:border-navy-500 hover:text-white'
+                : 'border-navy-600 bg-navy-950/60 text-slate-200 hover:border-navy-500 hover:text-white'
             }`}
           >
             {wicketAlertsEnabled ? (
@@ -193,10 +219,10 @@ export default function ScoreboardBanner({
       {recentBalls.length > 0 && (
         <div className="mt-5 border-t border-navy-700/80 pt-4">
           <div className="mb-2 flex items-center justify-between text-xs">
-            <span className="font-semibold uppercase tracking-wider text-slate-400">
+            <span className="font-semibold uppercase tracking-wider text-slate-300">
               Recent Deliveries
             </span>
-            <span className="text-slate-500">Seq #{recentBalls[recentBalls.length - 1]?.seq}</span>
+            <span className="text-slate-400">Seq #{recentBalls[recentBalls.length - 1]?.seq}</span>
           </div>
           <div className="flex flex-wrap gap-2">
             {recentBalls.map((b) => {

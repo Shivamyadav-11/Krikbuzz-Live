@@ -306,89 +306,119 @@ export default function FixturesPage() {
       {view !== 'competitions' && (showFilters || activeFilterCount > 0) && (
         <div className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-500" />
+            <label htmlFor="fixtures-search" className="sr-only">
+              Search fixtures by team, venue, or city
+            </label>
+            <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" aria-hidden="true" />
             <input
+              id="fixtures-search"
               type="text"
               placeholder="Search team, venue, city..."
               value={filters.search}
               onChange={(e) => updateFilter('search', e.target.value)}
-              className="input-field !pl-9 !py-2 !text-xs"
+              className="input-field !pl-9 !text-xs"
             />
           </div>
-          <select
-            value={filters.competition}
-            onChange={(e) => updateFilter('competition', e.target.value)}
-            className="input-field !py-2 !text-xs"
-          >
-            <option value="">All Competitions</option>
-            {competitions.map((c) => (
-              <option key={c.competitionId} value={c.competitionId}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <select
-            value={filters.gender}
-            onChange={(e) => updateFilter('gender', e.target.value)}
-            className="input-field !py-2 !text-xs"
-          >
-            <option value="">Men&apos;s &amp; Women&apos;s</option>
-            <option value="MEN">Men&apos;s Cricket</option>
-            <option value="WOMEN">Women&apos;s Cricket</option>
-          </select>
-          <select
-            value={filters.format}
-            onChange={(e) => updateFilter('format', e.target.value)}
-            className="input-field !py-2 !text-xs"
-          >
-            <option value="">All Formats</option>
-            <option value="TEST">Test</option>
-            <option value="ODI">ODI</option>
-            <option value="T20">T20</option>
-            <option value="THE_HUNDRED">The Hundred</option>
-            <option value="FC">First-Class</option>
-            <option value="LIST_A">List A</option>
-          </select>
-          <input
-            type="text"
-            placeholder="Country (e.g. India, South Africa)"
-            value={filters.country}
-            onChange={(e) => updateFilter('country', e.target.value)}
-            className="input-field !py-2 !text-xs"
-          />
-          <input
-            type="text"
-            placeholder="Team (e.g. Australia, RCB)"
-            value={filters.team}
-            onChange={(e) => updateFilter('team', e.target.value)}
-            className="input-field !py-2 !text-xs"
-          />
-          <select
-            value={filters.status}
-            onChange={(e) => updateFilter('status', e.target.value)}
-            className="input-field !py-2 !text-xs"
-          >
-            <option value="">All Statuses</option>
-            {['UPCOMING', 'LIVE', 'INNINGS_BREAK', 'STUMPS', 'DELAYED', 'INTERRUPTED', 'COMPLETED', 'ABANDONED', 'POSTPONED', 'CANCELLED'].map((st) => (
-              <option key={st} value={st}>
-                {st.replace('_', ' ')}
-              </option>
-            ))}
-          </select>
-          <div className="flex gap-2">
+          <div>
+            <label htmlFor="fixtures-competition" className="sr-only">Filter by competition</label>
+            <select
+              id="fixtures-competition"
+              value={filters.competition}
+              onChange={(e) => updateFilter('competition', e.target.value)}
+              className="input-field !text-xs"
+            >
+              <option value="">All Competitions</option>
+              {competitions.map((c) => (
+                <option key={c.competitionId} value={c.competitionId}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="fixtures-gender" className="sr-only">Filter by category</label>
+            <select
+              id="fixtures-gender"
+              value={filters.gender}
+              onChange={(e) => updateFilter('gender', e.target.value)}
+              className="input-field !text-xs"
+            >
+              <option value="">Men&apos;s &amp; Women&apos;s</option>
+              <option value="MEN">Men&apos;s Cricket</option>
+              <option value="WOMEN">Women&apos;s Cricket</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="fixtures-format" className="sr-only">Filter by format</label>
+            <select
+              id="fixtures-format"
+              value={filters.format}
+              onChange={(e) => updateFilter('format', e.target.value)}
+              className="input-field !text-xs"
+            >
+              <option value="">All Formats</option>
+              <option value="TEST">Test</option>
+              <option value="ODI">ODI</option>
+              <option value="T20">T20</option>
+              <option value="THE_HUNDRED">The Hundred</option>
+              <option value="FC">First-Class</option>
+              <option value="LIST_A">List A</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="fixtures-country" className="sr-only">Filter by country</label>
             <input
+              id="fixtures-country"
+              type="text"
+              placeholder="Country (e.g. India, South Africa)"
+              value={filters.country}
+              onChange={(e) => updateFilter('country', e.target.value)}
+              className="input-field !text-xs"
+            />
+          </div>
+          <div>
+            <label htmlFor="fixtures-team" className="sr-only">Filter by team</label>
+            <input
+              id="fixtures-team"
+              type="text"
+              placeholder="Team (e.g. Australia, RCB)"
+              value={filters.team}
+              onChange={(e) => updateFilter('team', e.target.value)}
+              className="input-field !text-xs"
+            />
+          </div>
+          <div>
+            <label htmlFor="fixtures-status" className="sr-only">Filter by match status</label>
+            <select
+              id="fixtures-status"
+              value={filters.status}
+              onChange={(e) => updateFilter('status', e.target.value)}
+              className="input-field !text-xs"
+            >
+              <option value="">All Statuses</option>
+              {['UPCOMING', 'LIVE', 'INNINGS_BREAK', 'STUMPS', 'DELAYED', 'INTERRUPTED', 'COMPLETED', 'ABANDONED', 'POSTPONED', 'CANCELLED'].map((st) => (
+                <option key={st} value={st}>
+                  {st.replace('_', ' ')}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex gap-2">
+            <label htmlFor="fixtures-date-from" className="sr-only">From date</label>
+            <input
+              id="fixtures-date-from"
               type="date"
               value={filters.from}
               onChange={(e) => updateFilter('from', e.target.value)}
-              className="input-field !py-2 !text-xs"
-              aria-label="From date"
+              className="input-field min-w-0 !px-2 !text-xs"
             />
+            <label htmlFor="fixtures-date-to" className="sr-only">To date</label>
             <input
+              id="fixtures-date-to"
               type="date"
               value={filters.to}
               onChange={(e) => updateFilter('to', e.target.value)}
-              className="input-field !py-2 !text-xs"
-              aria-label="To date"
+              className="input-field min-w-0 !px-2 !text-xs"
             />
           </div>
           {activeFilterCount > 0 && (
@@ -460,8 +490,21 @@ export default function FixturesPage() {
       )}
 
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-          {error}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => {
+              loadSummaryAndCompetitions();
+              loadFixtures();
+            }}
+            className="btn-secondary !px-3 !text-xs"
+          >
+            Retry
+          </button>
         </div>
       )}
 

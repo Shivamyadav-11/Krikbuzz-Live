@@ -24,7 +24,10 @@ export default function HomePage() {
     balls,
     scorecard,
     loading,
+    error,
     setActiveMatchId,
+    reloadMatch,
+    refreshMatches,
     lastScorePulse,
     wicketAlertsEnabled,
     enableWicketAlerts,
@@ -63,7 +66,26 @@ export default function HomePage() {
 
   return (
     <div className="space-y-8">
-      <section className="relative overflow-hidden rounded-3xl border border-navy-600/70 bg-gradient-to-br from-navy-900 via-navy-800 to-navy-950 p-6 sm:p-10">
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => {
+              reloadMatch();
+              refreshMatches();
+            }}
+            className="btn-secondary !min-h-[44px] !px-3 !text-xs"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      <section className="relative overflow-hidden rounded-3xl border border-navy-600/70 bg-gradient-to-br from-navy-900 via-navy-800 to-navy-950 p-5 sm:p-10">
         <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-live-bright/15 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 left-12 h-64 w-64 rounded-full bg-sky-500/10 blur-3xl" />
 
@@ -141,6 +163,18 @@ export default function HomePage() {
             icon={Activity}
             title="No Matches Available"
             description="Start the backend server and MongoDB to automatically launch the always-live demo match."
+            action={
+              <button
+                type="button"
+                onClick={() => {
+                  reloadMatch();
+                  refreshMatches();
+                }}
+                className="btn-primary"
+              >
+                Retry Loading Matches
+              </button>
+            }
           />
         )}
       </section>

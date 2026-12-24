@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -29,6 +29,15 @@ export default function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const navigate = useNavigate();
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen]);
+
   const mid = activeMatchId || 'demo';
 
   const navItems = [
@@ -51,16 +60,16 @@ export default function Navbar() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-navy-700/80 bg-navy-950/90 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-4 lg:px-5">
-        <Link to="/" className="flex shrink-0 items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-live-bright/50 bg-gradient-to-br from-navy-700 to-navy-900 shadow-lg shadow-live/15">
-            <BarChart3 className="h-5 w-5 text-live-glow" />
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-4 lg:px-5">
+        <Link to="/" className="flex min-h-[44px] shrink-0 items-center gap-2 sm:gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-live-bright/50 bg-gradient-to-br from-navy-700 to-navy-900 shadow-lg shadow-live/15">
+            <BarChart3 className="h-5 w-5 text-live-glow" aria-hidden="true" />
           </div>
           <div className="leading-none">
-            <div className="flex items-center gap-1.5 text-lg font-extrabold tracking-tight text-white">
+            <div className="flex items-center gap-1 text-base font-extrabold tracking-tight text-white sm:text-lg">
               Krikbuzz <span className="text-live-glow">Live</span>
             </div>
-            <div className="text-[10px] font-medium uppercase tracking-widest text-slate-400">
+            <div className="hidden text-[10px] font-medium uppercase tracking-widest text-slate-300 sm:block">
               AI Match Centre
             </div>
           </div>
@@ -146,17 +155,22 @@ export default function Navbar() {
           <button
             type="button"
             onClick={() => setMobileOpen((v) => !v)}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-navy-600 bg-navy-900 text-slate-200 hover:bg-navy-800 lg:hidden"
+            className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-navy-600 bg-navy-900 text-slate-100 hover:bg-navy-800 lg:hidden"
             aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileOpen}
+            aria-controls="mobile-navigation-menu"
           >
-            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            {mobileOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
           </button>
         </div>
       </div>
 
       {mobileOpen && (
-        <div className="border-t border-navy-700 bg-navy-900/95 px-4 pb-4 pt-3 lg:hidden">
+        <nav
+          id="mobile-navigation-menu"
+          aria-label="Mobile navigation"
+          className="border-t border-navy-700 bg-navy-900/95 px-3 pb-4 pt-3 lg:hidden"
+        >
           <div className="grid grid-cols-2 gap-2">
             {navItems.map(({ to, label, icon: Icon, end }) => (
               <NavLink
@@ -165,14 +179,14 @@ export default function Navbar() {
                 end={end}
                 onClick={() => setMobileOpen(false)}
                 className={({ isActive }) =>
-                  `flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold ${
+                  `flex min-h-[44px] items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold ${
                     isActive
                       ? 'bg-live-bright/15 text-live-glow ring-1 ring-live-bright/30'
-                      : 'bg-navy-800/70 text-slate-200'
+                      : 'bg-navy-800/70 text-slate-100'
                   }`
                 }
               >
-                <Icon className="h-4 w-4" />
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                 {label}
               </NavLink>
             ))}
@@ -180,9 +194,9 @@ export default function Navbar() {
               <NavLink
                 to="/admin"
                 onClick={() => setMobileOpen(false)}
-                className="flex items-center gap-2 rounded-xl bg-amber-500/15 px-3 py-2.5 text-sm font-semibold text-amber-300 ring-1 ring-amber-400/30"
+                className="flex min-h-[44px] items-center gap-2 rounded-xl bg-amber-500/15 px-3 py-2.5 text-sm font-semibold text-amber-200 ring-1 ring-amber-400/30"
               >
-                <Shield className="h-4 w-4" />
+                <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Admin Dashboard
               </NavLink>
             )}
@@ -226,7 +240,7 @@ export default function Navbar() {
           <div className="mt-2 hidden">
             <ChevronDown className="h-4 w-4" />
           </div>
-        </div>
+        </nav>
       )}
     </header>
   );

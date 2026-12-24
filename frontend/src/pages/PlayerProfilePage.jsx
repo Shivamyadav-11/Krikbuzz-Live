@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, User } from 'lucide-react';
 import { playersAPI } from '../api/client';
@@ -11,14 +11,19 @@ export default function PlayerProfilePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
+  const loadPlayer = useCallback(() => {
     setLoading(true);
+    setError('');
     playersAPI
       .get(playerId)
       .then((res) => setPlayer(res?.player || null))
       .catch((err) => setError(err.friendlyMessage || 'Player not found.'))
       .finally(() => setLoading(false));
   }, [playerId]);
+
+  useEffect(() => {
+    loadPlayer();
+  }, [loadPlayer]);
 
   if (loading) return <LoadingSpinner label="Loading player profile..." />;
   if (error || !player) {
@@ -28,9 +33,14 @@ export default function PlayerProfilePage() {
         title="Player Not Found"
         description={error || `Could not load player "${playerId}".`}
         action={
-          <Link to="/teams" className="btn-primary">
-            Back to Teams
-          </Link>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" onClick={loadPlayer} className="btn-primary">
+              Retry
+            </button>
+            <Link to="/teams" className="btn-secondary">
+              Back to Teams
+            </Link>
+          </div>
         }
       />
     );
@@ -136,7 +146,7 @@ export default function PlayerProfilePage() {
                     <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
                       {Object.entries(stats).map(([k, v]) => (
                         <div key={k} className="rounded-lg bg-navy-900 p-2 text-center">
-                          <div className="text-[10px] uppercase text-slate-500">{k}</div>
+                          <div className="text-[10px] uppercase text-slate-400">{k}</div>
                           <div className="text-sm font-bold text-white">{v}</div>
                         </div>
                       ))}
@@ -147,7 +157,7 @@ export default function PlayerProfilePage() {
             ))}
           </div>
         )}
-        <div className="mt-4 text-[10px] text-slate-500">
+        <div className="mt-4 text-[10px] text-slate-400">
           Source: {player.sourceName} • Last updated:{' '}
           {new Date(player.lastSyncedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
         </div>

@@ -111,6 +111,15 @@ export default function DemoTeamSelectorSection({ onUpdated }) {
               <AlertCircle className="h-4 w-4 shrink-0" />
             )}
             {feedback.text}
+            {feedback.type === 'error' && (
+              <button
+                type="button"
+                onClick={load}
+                className="btn-secondary ml-auto !px-3 !text-xs"
+              >
+                Retry
+              </button>
+            )}
           </div>
         )}
 
@@ -150,12 +159,15 @@ export default function DemoTeamSelectorSection({ onUpdated }) {
 
         <form onSubmit={handleSave} className="grid gap-3 sm:grid-cols-12 sm:items-end">
           <div className="sm:col-span-5">
-            <label className="mb-1 block text-[11px] font-semibold text-slate-300">Team A</label>
+            <label htmlFor="demo-team-a" className="mb-1 block text-[11px] font-semibold text-slate-200">
+              Team A
+            </label>
             <select
+              id="demo-team-a"
               value={teamAId}
               disabled={loading || saving}
               onChange={(e) => setTeamAId(e.target.value)}
-              className="w-full rounded-xl border border-navy-600 bg-navy-950 px-3 py-2 text-xs text-white focus:border-live-bright focus:outline-none"
+              className="input-field !text-xs"
             >
               <option value="">Select Team A...</option>
               {teams.map((t) => (
@@ -167,12 +179,15 @@ export default function DemoTeamSelectorSection({ onUpdated }) {
           </div>
 
           <div className="sm:col-span-5">
-            <label className="mb-1 block text-[11px] font-semibold text-slate-300">Team B</label>
+            <label htmlFor="demo-team-b" className="mb-1 block text-[11px] font-semibold text-slate-200">
+              Team B
+            </label>
             <select
+              id="demo-team-b"
               value={teamBId}
               disabled={loading || saving}
               onChange={(e) => setTeamBId(e.target.value)}
-              className="w-full rounded-xl border border-navy-600 bg-navy-950 px-3 py-2 text-xs text-white focus:border-live-bright focus:outline-none"
+              className="input-field !text-xs"
             >
               <option value="">Select Team B...</option>
               {teams.map((t) => (

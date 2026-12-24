@@ -7,7 +7,7 @@ import EmptyState from '../components/EmptyState';
 
 export default function ScorecardPage() {
   const { id = 'demo' } = useParams();
-  const { activeMatchId, setActiveMatchId, match, scorecard, inningsSummaries, loading } =
+  const { activeMatchId, setActiveMatchId, match, scorecard, inningsSummaries, loading, error, reloadMatch } =
     useMatch();
   const [selectedInnings, setSelectedInnings] = useState(1);
 
@@ -69,11 +69,28 @@ export default function ScorecardPage() {
         )}
       </div>
 
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
+        >
+          <span>{error}</span>
+          <button type="button" onClick={reloadMatch} className="btn-secondary !px-3 !text-xs">
+            Retry
+          </button>
+        </div>
+      )}
+
       {!activeInn ? (
         <EmptyState
           icon={ClipboardList}
           title="No Scorecard Yet"
           description="Deliveries haven't been bowled yet for this match. Wait a few seconds for the live simulator."
+          action={
+            <button type="button" onClick={reloadMatch} className="btn-secondary">
+              Retry
+            </button>
+          }
         />
       ) : (
         <>

@@ -38,7 +38,7 @@ function SquadSection({ title, players }) {
                 {p.battingStyle ? ` • ${p.battingStyle}` : ''}
               </div>
             </div>
-            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
           </Link>
         ))}
       </div>
@@ -82,9 +82,14 @@ export default function TeamDetailPage() {
         title="Team Not Found"
         description={error || `Could not find team "${teamId}".`}
         action={
-          <Link to="/teams" className="btn-primary">
-            Back to Teams
-          </Link>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" onClick={load} className="btn-primary">
+              Retry
+            </button>
+            <Link to="/teams" className="btn-secondary">
+              Back to Teams
+            </Link>
+          </div>
         }
       />
     );
@@ -122,26 +127,34 @@ export default function TeamDetailPage() {
 
           <div className="flex flex-wrap gap-2">
             {availableSeasons?.length > 0 && (
-              <select
-                value={season}
-                onChange={(e) => setSeason(e.target.value)}
-                className="input-field !w-auto !py-1.5 !text-xs"
-              >
-                <option value="">All Seasons</option>
-                {availableSeasons.map((s) => (
-                  <option key={s} value={s}>Season {s}</option>
-                ))}
-              </select>
+              <div>
+                <label htmlFor="team-season-select" className="sr-only">Filter by season</label>
+                <select
+                  id="team-season-select"
+                  value={season}
+                  onChange={(e) => setSeason(e.target.value)}
+                  className="input-field !w-auto !text-xs"
+                >
+                  <option value="">All Seasons</option>
+                  {availableSeasons.map((s) => (
+                    <option key={s} value={s}>Season {s}</option>
+                  ))}
+                </select>
+              </div>
             )}
-            <select
-              value={squadStatus}
-              onChange={(e) => setSquadStatus(e.target.value)}
-              className="input-field !w-auto !py-1.5 !text-xs"
-            >
-              <option value="CURRENT">Current Squad</option>
-              <option value="HISTORICAL">Historical</option>
-              <option value="">All Statuses</option>
-            </select>
+            <div>
+              <label htmlFor="team-squad-status" className="sr-only">Filter by squad status</label>
+              <select
+                id="team-squad-status"
+                value={squadStatus}
+                onChange={(e) => setSquadStatus(e.target.value)}
+                className="input-field !w-auto !text-xs"
+              >
+                <option value="CURRENT">Current Squad</option>
+                <option value="HISTORICAL">Historical</option>
+                <option value="">All Statuses</option>
+              </select>
+            </div>
           </div>
         </div>
       </section>

@@ -5,11 +5,12 @@ import { useAuth } from '../context/AuthContext';
 import { useMatch } from '../context/MatchContext';
 import { matchAPI } from '../api/client';
 import { formatTime } from '../utils/format';
+import LoadingSpinner from '../components/LoadingSpinner';
 
 export default function FanChatPage() {
   const { id = 'demo' } = useParams();
   const { isAuthenticated, user } = useAuth();
-  const { activeMatchId, setActiveMatchId, chatMessages, appendChat } = useMatch();
+  const { activeMatchId, setActiveMatchId, chatMessages, appendChat, loading, error: matchError, reloadMatch } = useMatch();
 
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -68,9 +69,23 @@ export default function FanChatPage() {
         </span>
       </div>
 
-      <div className="card flex h-[540px] flex-col overflow-hidden">
-        <div className="flex-1 space-y-3 overflow-y-auto p-5">
-          {chatMessages.length === 0 ? (
+      <div className="card flex h-[480px] sm:h-[540px] flex-col overflow-hidden">
+        {matchError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200"
+          >
+            <span>{matchError}</span>
+            <button type="button" onClick={reloadMatch} className="btn-secondary !px-3 !text-xs">
+              Retry
+            </button>
+          </div>
+        )}
+        {/* Intentionally NO aria-live on chat messages so screen readers are not flooded */}
+        <div className="flex-1 space-y-3 overflow-y-auto p-3 sm:p-5">
+          {loading && chatMessages.length === 0 ? (
+            <LoadingSpinner label="Loading fan chat..." />
+          ) : chatMessages.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-sm text-slate-400">
               <MessageSquare className="mb-2 h-8 w-8 text-navy-500" />
               <p>No messages yet. Kick off the match conversation!</p>
@@ -118,21 +133,25 @@ export default function FanChatPage() {
 
           {isAuthenticated ? (
             <form onSubmit={handleSend} className="flex gap-2">
+              <label htmlFor="fan-chat-input" className="sr-only">
+                Chat message
+              </label>
               <input
+                id="fan-chat-input"
                 type="text"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 maxLength={500}
-                placeholder="Cheer on your team, react to the last ball..."
-                aria-label="Chat message"
-                className="input-field flex-1"
+                placeholder="Cheer on your team..."
+                className="input-field min-w-0 flex-1"
               />
               <button
                 type="submit"
                 disabled={sending || !text.trim()}
-                className="btn-primary shrink-0 px-5"
+                className="btn-primary shrink-0 !px-3.5 sm:!px-5"
+                aria-label="Send message"
               >
-                <Send className="h-4 w-4" />
+                <Send className="h-4 w-4" aria-hidden="true" />
                 <span className="hidden sm:inline">{sending ? 'Sending...' : 'Send'}</span>
               </button>
             </form>

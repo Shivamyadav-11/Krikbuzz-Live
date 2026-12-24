@@ -55,6 +55,7 @@ export default function AskMatchPage() {
           role: 'assistant',
           text: err.friendlyMessage || 'Could not query the AI analyst right now.',
           isError: true,
+          retryQuestion: q,
         },
       ]);
     } finally {
@@ -149,6 +150,16 @@ export default function AskMatchPage() {
                   </div>
                 )}
                 <p>{item.text}</p>
+                {item.isError && item.retryQuestion && (
+                  <button
+                    type="button"
+                    disabled={asking}
+                    onClick={() => askQuestion(item.retryQuestion)}
+                    className="btn-secondary mt-2 !px-3 !text-xs"
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
             </div>
           ))}
@@ -166,33 +177,37 @@ export default function AskMatchPage() {
             e.preventDefault();
             askQuestion(question);
           }}
-          className="flex gap-2 border-t border-navy-700 bg-navy-950/70 p-4"
+          className="flex gap-2 border-t border-navy-700 bg-navy-950/70 p-3 sm:p-4"
         >
           <button
             type="button"
             onClick={handleVoiceInput}
-            className={`btn-secondary shrink-0 !px-3.5 ${
-              listening ? '!border-rose-400 !bg-rose-500/20 !text-rose-300' : ''
+            className={`btn-secondary min-w-[44px] shrink-0 !px-3 ${
+              listening ? '!border-rose-400 !bg-rose-500/20 !text-rose-200' : ''
             }`}
             title="Voice input"
             aria-label={listening ? 'Stop listening' : 'Ask with voice'}
           >
-            {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            {listening ? <MicOff className="h-4 w-4" aria-hidden="true" /> : <Mic className="h-4 w-4" aria-hidden="true" />}
           </button>
+          <label htmlFor="ask-question-input" className="sr-only">
+            Ask the match a question
+          </label>
           <input
+            id="ask-question-input"
             type="text"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask about top scorer, wickets, run rate, last over..."
-            aria-label="Ask the match a question"
-            className="input-field flex-1"
+            placeholder="Ask about scorer, wickets, rate..."
+            className="input-field min-w-0 flex-1"
           />
           <button
             type="submit"
             disabled={asking || !question.trim()}
-            className="btn-primary shrink-0 px-5"
+            className="btn-primary min-w-[44px] shrink-0 !px-3.5 sm:!px-5"
+            aria-label="Ask AI"
           >
-            <Send className="h-4 w-4" />
+            <Send className="h-4 w-4" aria-hidden="true" />
             <span className="hidden sm:inline">Ask</span>
           </button>
         </form>

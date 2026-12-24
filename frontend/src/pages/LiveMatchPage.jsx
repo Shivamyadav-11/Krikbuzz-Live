@@ -68,8 +68,14 @@ export default function LiveMatchPage() {
   return (
     <div className="space-y-6">
       {error && (
-        <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-          {error}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
+        >
+          <span>{error}</span>
+          <button type="button" onClick={reloadMatch} className="btn-secondary !px-3 !text-xs">
+            Retry
+          </button>
         </div>
       )}
 

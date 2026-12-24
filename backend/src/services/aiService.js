@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const env = require('../config/env');
 const Match = require('../models/Match');
 const Ball = require('../models/Ball');
@@ -5,6 +6,9 @@ const { computeMatchScorecard } = require('./scoringEngine');
 
 const MAX_QUESTION_LENGTH = 500;
 const MAX_CHAT_LENGTH = 500;
+const MAX_CACHE_ENTRIES = 200;
+const MAX_RETRY_DELAY_MS = 15000;
+const DEFAULT_COOLDOWN_MS = 15000;
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 
 const BLOCKED_TERMS_PATTERNS = [
@@ -20,23 +24,180 @@ const aiMetrics = {
   totalErrors: 0,
   totalFallbacks: 0,
   totalRetries: 0,
+  totalThrottled: 0,
+  totalCacheHits: 0,
+  totalDeduped: 0,
   lastSuccessAt: null,
   lastErrorAt: null,
   lastErrorCode: null,
+  lastLatencyMs: null,
 };
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function estimateTokens(promptText, maxOutputTokens = 0) {
+  const inputTokens = Math.ceil(String(promptText || '').length / 4);
+  return inputTokens + Math.max(0, Number(maxOutputTokens) || 0);
+}
+
+function parseRetryAfterMs(headers) {
+  if (!headers) return null;
+  const raw =
+    typeof headers.get === 'function'
+      ? headers.get('retry-after') || headers.get('Retry-After')
+      : headers['retry-after'] || headers['Retry-After'];
+  if (!raw) return null;
+
+  const trimmed = String(raw).trim();
+  const asSeconds = Number(trimmed);
+  if (Number.isFinite(asSeconds) && asSeconds >= 0) {
+    return Math.min(Math.round(asSeconds * 1000), MAX_RETRY_DELAY_MS);
+  }
+  const asDate = Date.parse(trimmed);
+  if (!Number.isNaN(asDate)) {
+    const delta = asDate - Date.now();
+    return Math.min(Math.max(0, delta), MAX_RETRY_DELAY_MS);
+  }
+  return null;
+}
+
+function buildCacheKey(model, prompt, maxOutputTokens, temperature) {
+  return crypto
+    .createHash('sha256')
+    .update(`${model}|${maxOutputTokens}|${temperature}|${prompt}`)
+    .digest('hex');
+}
+
+function computeBackoffDelayMs(attempt, baseDelayMs, retryAfterMs = null) {
+  if (retryAfterMs !== null && retryAfterMs >= 0) {
+    const jitter = Math.floor(Math.random() * 120);
+    return Math.min(retryAfterMs + jitter, MAX_RETRY_DELAY_MS);
+  }
+  const exp = Math.min(baseDelayMs * Math.pow(2, attempt), MAX_RETRY_DELAY_MS);
+  const jitter = Math.floor(Math.random() * Math.max(50, exp * 0.3));
+  return Math.min(exp + jitter, MAX_RETRY_DELAY_MS);
+}
+
+/**
+ * Centralized Gemini RPM, TPM, concurrency & 429 cooldown controller.
+ */
+class GeminiRateLimiter {
+  constructor({
+    maxRpm = env.geminiMaxRpm,
+    maxTpm = env.geminiMaxTpm,
+    maxConcurrent = env.geminiMaxConcurrent,
+    windowMs = 60000,
+  } = {}) {
+    this.maxRpm = maxRpm;
+    this.maxTpm = maxTpm;
+    this.maxConcurrent = maxConcurrent;
+    this.windowMs = windowMs;
+    this.requests = []; // [{ ts, tokens }]
+    this.inFlight = 0;
+    this.cooldownUntil = 0;
+  }
+
+  prune(now = Date.now()) {
+    const cutoff = now - this.windowMs;
+    while (this.requests.length > 0 && this.requests[0].ts <= cutoff) {
+      this.requests.shift();
+    }
+  }
+
+  getSnapshot(now = Date.now()) {
+    this.prune(now);
+    const rpmUsed = this.requests.length;
+    const tpmUsed = this.requests.reduce((sum, r) => sum + r.tokens, 0);
+    return {
+      rpmUsed,
+      rpmLimit: this.maxRpm,
+      tpmUsed,
+      tpmLimit: this.maxTpm,
+      inFlight: this.inFlight,
+      maxConcurrent: this.maxConcurrent,
+      cooldownRemainingMs: Math.max(0, this.cooldownUntil - now),
+    };
+  }
+
+  tryAcquire(estimatedTokens) {
+    const now = Date.now();
+    if (now < this.cooldownUntil) {
+      return { ok: false, reason: 'COOLDOWN_ACTIVE', waitMs: this.cooldownUntil - now };
+    }
+    this.prune(now);
+    if (this.inFlight >= this.maxConcurrent) {
+      return { ok: false, reason: 'THROTTLED_CONCURRENCY', waitMs: 250 };
+    }
+    if (this.requests.length >= this.maxRpm) {
+      const waitMs = Math.max(100, this.requests[0].ts + this.windowMs - now);
+      return { ok: false, reason: 'THROTTLED_RPM', waitMs };
+    }
+    const tpmUsed = this.requests.reduce((sum, r) => sum + r.tokens, 0);
+    if (tpmUsed + estimatedTokens > this.maxTpm) {
+      const waitMs = Math.max(100, (this.requests[0]?.ts || now) + this.windowMs - now);
+      return { ok: false, reason: 'THROTTLED_TPM', waitMs };
+    }
+    this.inFlight += 1;
+    this.requests.push({ ts: now, tokens: estimatedTokens });
+    return { ok: true, reason: null, waitMs: 0 };
+  }
+
+  release() {
+    this.inFlight = Math.max(0, this.inFlight - 1);
+  }
+
+  triggerCooldown(ms = DEFAULT_COOLDOWN_MS) {
+    const safeMs = Math.min(Math.max(1000, ms), MAX_RETRY_DELAY_MS * 2);
+    const until = Date.now() + safeMs;
+    if (until > this.cooldownUntil) {
+      this.cooldownUntil = until;
+    }
+  }
+
+  reset() {
+    this.requests = [];
+    this.inFlight = 0;
+    this.cooldownUntil = 0;
+  }
+}
+
+const rateLimiter = new GeminiRateLimiter();
+const inFlightRequests = new Map(); // cacheKey -> Promise<string | null>
+const responseCache = new Map(); // cacheKey -> { value, expiresAt }
+
+function readCache(key) {
+  const entry = responseCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    responseCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function writeCache(key, value, ttlMs) {
+  if (!ttlMs || ttlMs <= 0 || !value) return;
+  if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey) responseCache.delete(oldestKey);
+  }
+  responseCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
 function getAIStatus() {
   const configured = Boolean(env.geminiApiKey && env.geminiApiKey.trim().length > 0);
+  const limiter = rateLimiter.getSnapshot();
   return {
     configured,
     model: env.geminiModel,
     mode: configured ? 'gemini-with-fallback' : 'deterministic-fallback',
     timeoutMs: env.geminiTimeoutMs,
     maxRetries: env.geminiMaxRetries,
+    quota: limiter,
+    cacheSize: responseCache.size,
+    inFlightDeduped: inFlightRequests.size,
     metrics: { ...aiMetrics },
   };
 }
@@ -47,9 +208,16 @@ function resetAIMetrics() {
   aiMetrics.totalErrors = 0;
   aiMetrics.totalFallbacks = 0;
   aiMetrics.totalRetries = 0;
+  aiMetrics.totalThrottled = 0;
+  aiMetrics.totalCacheHits = 0;
+  aiMetrics.totalDeduped = 0;
   aiMetrics.lastSuccessAt = null;
   aiMetrics.lastErrorAt = null;
   aiMetrics.lastErrorCode = null;
+  aiMetrics.lastLatencyMs = null;
+  rateLimiter.reset();
+  inFlightRequests.clear();
+  responseCache.clear();
 }
 
 function classifyHttpStatus(status) {
@@ -60,10 +228,11 @@ function classifyHttpStatus(status) {
   return 'CLIENT_ERROR';
 }
 
-function logAIError(event, meta = {}) {
-  console.warn(
+function logAIEvent(level, event, meta = {}) {
+  const fn = level === 'info' ? console.log : console.warn;
+  fn(
     JSON.stringify({
-      level: 'warn',
+      level,
       component: 'aiService',
       event,
       model: env.geminiModel,
@@ -83,6 +252,14 @@ async function callGemini(
     fetchImpl = global.fetch,
     apiKeyOverride = undefined,
     baseDelayMs = 250,
+    feature = 'generic',
+    cacheTtlMs = 0,
+    cacheKey: customCacheKey = null,
+    dedupe = true,
+    bypassLimiter = false,
+    priority = 'interactive',
+    limiter = rateLimiter,
+    skipCooldownOn429 = false,
   } = {}
 ) {
   const apiKey = apiKeyOverride !== undefined ? apiKeyOverride : env.geminiApiKey;
@@ -91,121 +268,251 @@ async function callGemini(
     return null;
   }
 
-  // Send key via header so access/proxy logs never capture credentials in URLs
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    env.geminiModel
-  )}:generateContent`;
-
   const safePrompt = String(prompt || '').slice(0, 16000);
-  aiMetrics.totalCalls += 1;
+  const effectiveRetries = Math.min(3, Math.max(0, Number(maxRetries ?? env.geminiMaxRetries)));
+  const effectiveTimeout = Math.min(30000, Math.max(20, Number(timeoutMs) || env.geminiTimeoutMs));
+  const key = customCacheKey || buildCacheKey(env.geminiModel, safePrompt, maxOutputTokens, temperature);
+  const requestId = crypto.randomBytes(4).toString('hex');
 
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-      const response = await fetchImpl(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: safePrompt }] }],
-          generationConfig: {
-            temperature,
-            maxOutputTokens,
-          },
-        }),
-      });
-
-      if (!response.ok) {
-        const status = response.status;
-        const category = classifyHttpStatus(status);
-        aiMetrics.lastErrorAt = new Date().toISOString();
-        aiMetrics.lastErrorCode = `${category}_${status}`;
-
-        if (RETRYABLE_STATUSES.has(status) && attempt < maxRetries) {
-          aiMetrics.totalRetries += 1;
-          const backoff = baseDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 80);
-          logAIError('gemini_transient_retry', { status, category, attempt: attempt + 1, backoffMs: backoff });
-          await sleep(backoff);
-          continue;
-        }
-
-        aiMetrics.totalErrors += 1;
-        aiMetrics.totalFallbacks += 1;
-        logAIError('gemini_http_error', { status, category, attempt: attempt + 1 });
-        return null;
-      }
-
-      const json = await response.json();
-      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (typeof text === 'string' && text.trim()) {
-        aiMetrics.totalSuccesses += 1;
-        aiMetrics.lastSuccessAt = new Date().toISOString();
-        return text.trim();
-      }
-
-      aiMetrics.totalErrors += 1;
-      aiMetrics.totalFallbacks += 1;
-      aiMetrics.lastErrorAt = new Date().toISOString();
-      aiMetrics.lastErrorCode = 'EMPTY_RESPONSE';
-      logAIError('gemini_empty_response', { attempt: attempt + 1 });
-      return null;
-    } catch (err) {
-      const isTimeout = err?.name === 'AbortError';
-      const code = isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR';
-      aiMetrics.lastErrorAt = new Date().toISOString();
-      aiMetrics.lastErrorCode = code;
-
-      if (attempt < maxRetries) {
-        aiMetrics.totalRetries += 1;
-        const backoff = baseDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 80);
-        logAIError('gemini_retry_after_error', { code, attempt: attempt + 1, backoffMs: backoff });
-        await sleep(backoff);
-        continue;
-      }
-
-      aiMetrics.totalErrors += 1;
-      aiMetrics.totalFallbacks += 1;
-      logAIError('gemini_request_failed', { code, attempt: attempt + 1 });
-      return null;
-    } finally {
-      clearTimeout(timer);
+  // 1. Check response cache to avoid repeated requests for identical match state
+  if (cacheTtlMs > 0) {
+    const cached = readCache(key);
+    if (cached !== null) {
+      aiMetrics.totalCacheHits += 1;
+      return cached;
     }
   }
 
-  return null;
+  // 2. Deduplicate simultaneous identical in-flight requests
+  if (dedupe && inFlightRequests.has(key)) {
+    aiMetrics.totalDeduped += 1;
+    logAIEvent('info', 'gemini_deduped', { requestId, feature });
+    return inFlightRequests.get(key);
+  }
+
+  const execute = async () => {
+    const overallStart = Date.now();
+    // 3. Centralized RPM/TPM/concurrency/cooldown throttling
+    const estTokens = estimateTokens(safePrompt, maxOutputTokens);
+    let slotAcquired = false;
+
+    if (!bypassLimiter) {
+      const slot = limiter.tryAcquire(estTokens);
+      if (!slot.ok) {
+        aiMetrics.totalThrottled += 1;
+        aiMetrics.totalFallbacks += 1;
+        aiMetrics.lastErrorAt = new Date().toISOString();
+        aiMetrics.lastErrorCode = slot.reason;
+        logAIEvent('warn', 'gemini_throttled', {
+          requestId,
+          feature,
+          errorCategory: slot.reason,
+          waitMs: slot.waitMs,
+          priority,
+        });
+        return null;
+      }
+      slotAcquired = true;
+    }
+
+    // Send key strictly via header so access/proxy logs never capture credentials in URLs
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      env.geminiModel
+    )}:generateContent`;
+
+    aiMetrics.totalCalls += 1;
+
+    try {
+      for (let attempt = 0; attempt <= effectiveRetries; attempt += 1) {
+        const attemptStart = Date.now();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), effectiveTimeout);
+
+        try {
+          const response = await fetchImpl(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: safePrompt }] }],
+              generationConfig: {
+                temperature,
+                maxOutputTokens,
+              },
+            }),
+          });
+
+          const latencyMs = Date.now() - attemptStart;
+          aiMetrics.lastLatencyMs = latencyMs;
+
+          if (!response.ok) {
+            const status = response.status;
+            const category = classifyHttpStatus(status);
+            const retryAfterMs = parseRetryAfterMs(response.headers);
+            aiMetrics.lastErrorAt = new Date().toISOString();
+            aiMetrics.lastErrorCode = `${category}_${status}`;
+
+            if (status === 429 && !skipCooldownOn429) {
+              limiter.triggerCooldown(retryAfterMs || DEFAULT_COOLDOWN_MS);
+            }
+
+            if (RETRYABLE_STATUSES.has(status) && attempt < effectiveRetries) {
+              const backoffMs = computeBackoffDelayMs(attempt, baseDelayMs, retryAfterMs);
+              // Do not block forever when provider asks for a long Retry-After
+              if (retryAfterMs !== null && retryAfterMs > MAX_RETRY_DELAY_MS) {
+                aiMetrics.totalErrors += 1;
+                aiMetrics.totalFallbacks += 1;
+                logAIEvent('warn', 'gemini_retry_after_exceeds_budget', {
+                  requestId,
+                  feature,
+                  status,
+                  errorCategory: category,
+                  retryAfterMs,
+                  retryCount: attempt,
+                  latencyMs,
+                });
+                return null;
+              }
+              aiMetrics.totalRetries += 1;
+              logAIEvent('warn', 'gemini_transient_retry', {
+                requestId,
+                feature,
+                status,
+                errorCategory: category,
+                retryCount: attempt + 1,
+                backoffMs,
+                retryAfterMs,
+                latencyMs,
+              });
+              await sleep(backoffMs);
+              continue;
+            }
+
+            aiMetrics.totalErrors += 1;
+            aiMetrics.totalFallbacks += 1;
+            logAIEvent('warn', 'gemini_http_error', {
+              requestId,
+              feature,
+              status,
+              errorCategory: category,
+              retryCount: attempt,
+              retryAfterMs,
+              latencyMs,
+            });
+            return null;
+          }
+
+          const json = await response.json();
+          const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (typeof text === 'string' && text.trim()) {
+            const cleanText = text.trim();
+            aiMetrics.totalSuccesses += 1;
+            aiMetrics.lastSuccessAt = new Date().toISOString();
+            writeCache(key, cleanText, cacheTtlMs);
+            return cleanText;
+          }
+
+          aiMetrics.totalErrors += 1;
+          aiMetrics.totalFallbacks += 1;
+          aiMetrics.lastErrorAt = new Date().toISOString();
+          aiMetrics.lastErrorCode = 'EMPTY_RESPONSE';
+          logAIEvent('warn', 'gemini_empty_response', {
+            requestId,
+            feature,
+            errorCategory: 'EMPTY_RESPONSE',
+            retryCount: attempt,
+            latencyMs,
+          });
+          return null;
+        } catch (err) {
+          const latencyMs = Date.now() - attemptStart;
+          aiMetrics.lastLatencyMs = latencyMs;
+          const isTimeout = err?.name === 'AbortError';
+          const code = isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR';
+          aiMetrics.lastErrorAt = new Date().toISOString();
+          aiMetrics.lastErrorCode = code;
+
+          if (attempt < effectiveRetries) {
+            aiMetrics.totalRetries += 1;
+            const backoffMs = computeBackoffDelayMs(attempt, baseDelayMs);
+            logAIEvent('warn', 'gemini_retry_after_error', {
+              requestId,
+              feature,
+              errorCategory: code,
+              retryCount: attempt + 1,
+              backoffMs,
+              latencyMs,
+            });
+            await sleep(backoffMs);
+            continue;
+          }
+
+          aiMetrics.totalErrors += 1;
+          aiMetrics.totalFallbacks += 1;
+          logAIEvent('warn', 'gemini_request_failed', {
+            requestId,
+            feature,
+            errorCategory: code,
+            retryCount: attempt,
+            totalLatencyMs: Date.now() - overallStart,
+          });
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      return null;
+    } finally {
+      if (slotAcquired) limiter.release();
+    }
+  };
+
+  const promise = execute().finally(() => {
+    inFlightRequests.delete(key);
+  });
+
+  if (dedupe) {
+    inFlightRequests.set(key, promise);
+  }
+
+  return promise;
 }
 
 async function generateBallCommentary(ball, context = {}, options = {}) {
   if (!options.apiKeyOverride && !env.geminiApiKey) return null;
 
+  const facts = {
+    bowler: ball.bowler,
+    batsman: ball.batsman,
+    runsOffBat: ball.runs,
+    extras: ball.extras,
+    isWicket: ball.wickets > 0,
+    wicketType: ball.wicketType,
+    over: ball.displayOver,
+    scoreAfterBall: `${context.totalRuns}/${context.totalWickets}`,
+    oversAfterBall: context.oversDisplay,
+    battingTeam: context.battingTeam,
+  };
+
   const prompt = [
     'You are a crisp cricket commentator. Write ONE short engaging sentence (max 22 words) describing ONLY the delivery below.',
     'Do NOT invent any numbers, statistics, or events not explicitly given.',
-    `Ball facts: ${JSON.stringify({
-      bowler: ball.bowler,
-      batsman: ball.batsman,
-      runsOffBat: ball.runs,
-      extras: ball.extras,
-      isWicket: ball.wickets > 0,
-      wicketType: ball.wicketType,
-      over: ball.displayOver,
-      scoreAfterBall: `${context.totalRuns}/${context.totalWickets}`,
-      oversAfterBall: context.oversDisplay,
-      battingTeam: context.battingTeam,
-    })}`,
+    `Ball facts: ${JSON.stringify(facts)}`,
     'Output ONLY the commentary line with no quotes.',
   ].join('\n');
 
   return callGemini(prompt, {
+    feature: 'commentary',
+    priority: 'background',
     maxOutputTokens: 60,
     temperature: 0.5,
-    timeoutMs: Math.min(env.geminiTimeoutMs, 4500),
-    maxRetries: 0, // Keep commentary lightweight
+    timeoutMs: Math.min(env.geminiTimeoutMs, 5000),
+    maxRetries: 0, // Keep live commentary non-blocking
+    cacheTtlMs: 10 * 60 * 1000,
     ...options,
   });
 }
@@ -401,9 +708,20 @@ async function answerMatchQuestion(matchId, question) {
       `USER QUESTION: ${cleanQuestion}`,
     ].join('\n');
 
+    const askCacheKey = buildCacheKey(
+      env.geminiModel,
+      `ask|${matchId}|${context.lastBall?.seq || 0}|${cleanQuestion.toLowerCase()}`,
+      160,
+      0.1
+    );
+
     const aiAnswer = await callGemini(prompt, {
+      feature: 'ask_match',
+      priority: 'interactive',
       maxOutputTokens: 160,
       temperature: 0.1,
+      cacheTtlMs: 60 * 1000,
+      cacheKey: askCacheKey,
     });
 
     if (aiAnswer) {
@@ -446,9 +764,13 @@ async function moderateChatMessage(text, options = {}) {
     ].join('\n');
 
     const raw = await callGemini(prompt, {
+      feature: 'moderation',
+      priority: 'interactive',
       maxOutputTokens: 60,
       temperature: 0,
       timeoutMs: Math.min(env.geminiTimeoutMs, 4000),
+      maxRetries: 0,
+      cacheTtlMs: 5 * 60 * 1000,
       ...options,
     });
     if (raw) {
@@ -462,7 +784,10 @@ async function moderateChatMessage(text, options = {}) {
           };
         }
       } catch {
-        logAIError('gemini_moderation_parse_error');
+        logAIEvent('warn', 'gemini_moderation_parse_error', {
+          feature: 'moderation',
+          errorCategory: 'PARSE_ERROR',
+        });
       }
     }
   }
@@ -526,8 +851,11 @@ async function generateAndStoreInningsSummary(match, inningsNumber) {
     ].join('\n');
 
     const raw = await callGemini(prompt, {
+      feature: 'innings_summary',
+      priority: 'background',
       maxOutputTokens: 220,
       temperature: 0.2,
+      cacheTtlMs: 30 * 60 * 1000,
     });
     if (raw) {
       try {
@@ -540,7 +868,10 @@ async function generateAndStoreInningsSummary(match, inningsNumber) {
           };
         }
       } catch {
-        logAIError('gemini_summary_parse_error');
+        logAIEvent('warn', 'gemini_summary_parse_error', {
+          feature: 'innings_summary',
+          errorCategory: 'PARSE_ERROR',
+        });
       }
     }
   }
@@ -577,27 +908,40 @@ async function generateWinProbabilityInsight(snapshot, options = {}) {
   if (!options.apiKeyOverride && !env.geminiApiKey) return null;
   if (!snapshot || !snapshot.teamAName || !snapshot.teamBName) return null;
 
+  const statePayload = {
+    teamA: snapshot.teamAName,
+    teamAProbability: `${snapshot.teamAProbability}%`,
+    teamB: snapshot.teamBName,
+    teamBProbability: `${snapshot.teamBProbability}%`,
+    phase: snapshot.phase,
+    situation: snapshot.situation,
+    factors: snapshot.factors,
+  };
+
   const prompt = [
     'You are a concise cricket match analyst. Write ONE short sentence (max 24 words) explaining the pre-calculated win probability below.',
     'STRICT RULES:',
     '- Use the EXACT percentages and stats provided. DO NOT recalculate or invent any numbers.',
     '- Output ONLY the sentence with no quotes.',
-    JSON.stringify({
-      teamA: snapshot.teamAName,
-      teamAProbability: `${snapshot.teamAProbability}%`,
-      teamB: snapshot.teamBName,
-      teamBProbability: `${snapshot.teamBProbability}%`,
-      phase: snapshot.phase,
-      situation: snapshot.situation,
-      factors: snapshot.factors,
-    }),
+    JSON.stringify(statePayload),
   ].join('\n');
 
+  const winCacheKey = buildCacheKey(
+    env.geminiModel,
+    `winprob|${snapshot.matchId || ''}|${JSON.stringify(statePayload)}`,
+    65,
+    0.3
+  );
+
   return callGemini(prompt, {
+    feature: 'win_probability',
+    priority: 'background',
     maxOutputTokens: 65,
     temperature: 0.3,
-    timeoutMs: Math.min(env.geminiTimeoutMs, 4500),
+    timeoutMs: Math.min(env.geminiTimeoutMs, 5000),
     maxRetries: 0,
+    cacheTtlMs: 5 * 60 * 1000,
+    cacheKey: winCacheKey,
     ...options,
   });
 }
@@ -608,9 +952,12 @@ async function testGeminiConnectivity(options = {}) {
     return { status: 'skipped', reason: 'GEMINI_API_KEY is not configured', model: env.geminiModel };
   }
   const reply = await callGemini('Reply with the single word OK.', {
+    feature: 'connectivity',
     maxOutputTokens: 10,
     temperature: 0,
     maxRetries: 0,
+    cacheTtlMs: 0,
+    dedupe: false,
     ...options,
   });
   if (reply) {
@@ -626,6 +973,9 @@ async function testGeminiConnectivity(options = {}) {
 module.exports = {
   MAX_QUESTION_LENGTH,
   MAX_CHAT_LENGTH,
+  GeminiRateLimiter,
+  parseRetryAfterMs,
+  estimateTokens,
   classifyHttpStatus,
   getAIStatus,
   resetAIMetrics,

@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
 import HomePage from './pages/HomePage';
+import FixturesPage from './pages/FixturesPage';
 import LiveMatchPage from './pages/LiveMatchPage';
 import ScorecardPage from './pages/ScorecardPage';
 import PredictionsPage from './pages/PredictionsPage';
@@ -17,6 +18,7 @@ export default function App() {
     <Layout>
       <Routes>
         <Route path="/" element={<HomePage />} />
+        <Route path="/fixtures" element={<FixturesPage />} />
         <Route path="/match/:id" element={<LiveMatchPage />} />
         <Route path="/match/:id/scorecard" element={<ScorecardPage />} />
         <Route path="/match/:id/predictions" element={<PredictionsPage />} />

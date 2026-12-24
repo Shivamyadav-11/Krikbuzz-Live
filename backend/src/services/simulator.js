@@ -2,7 +2,13 @@ const Match = require('../models/Match');
 const Ball = require('../models/Ball');
 const Prediction = require('../models/Prediction');
 const WinProbability = require('../models/WinProbability');
+const Fixture = require('../models/Fixture');
 const env = require('../config/env');
+
+const ALLOWED_DEMO_MATCH_IDS = new Set([
+  'demo',
+  'ind-aus-t20',
+]);
 const { DEMO_MATCH_CONFIG, SECONDARY_MATCH_CONFIG } = require('./matchData');
 const { deriveNextDeliveryContext, buildDeliveryFromOutcome } = require('./scoringEngine');
 const {
@@ -52,6 +58,8 @@ class MatchSimulator {
       wickets: 0,
       target: null,
       simulatorActive: active,
+      isDemo: true,
+      sourceType: 'DEMO',
       inningsSummaries: [],
       metadata: {
         maxOvers: cfg.maxOvers || 20,
@@ -120,7 +128,26 @@ class MatchSimulator {
     return this.timers.has(matchId);
   }
 
+  isAllowedDemoMatch(matchId, matchDoc = null) {
+    if (!matchId || typeof matchId !== 'string') return false;
+    if (matchDoc && (matchDoc.sourceType === 'REAL' || matchDoc.isDemo === false)) {
+      return false;
+    }
+    return ALLOWED_DEMO_MATCH_IDS.has(matchId) || matchDoc?.isDemo === true;
+  }
+
+  async assertDemoOnly(matchId, matchDoc = null) {
+    const isRealFixture = await Fixture.exists({ fixtureId: matchId });
+    if (isRealFixture || !this.isAllowedDemoMatch(matchId, matchDoc)) {
+      throw new Error(`Simulator isolation blocked execution on real fixture "${matchId}"`);
+    }
+  }
+
   startLoop(matchId, intervalMs = env.simulatorIntervalMs) {
+    if (!this.isAllowedDemoMatch(matchId)) {
+      console.warn(`[SIM] Blocked startLoop on non-demo match "${matchId}"`);
+      return false;
+    }
     if (this.timers.has(matchId)) {
       return false; // Prevent duplicate loops
     }
@@ -197,6 +224,12 @@ class MatchSimulator {
     try {
       const match = await Match.findOne({ matchId }).lean();
       if (!match) {
+        return null;
+      }
+
+      if (!this.isAllowedDemoMatch(matchId, match)) {
+        console.warn(`[SIM] Blocked simulateBall on non-demo match "${matchId}"`);
+        this.stopLoop(matchId);
         return null;
       }
 
@@ -412,6 +445,10 @@ class MatchSimulator {
   }
 
   async setMatchActive(matchId, active) {
+    const existing = await Match.findOne({ matchId }).lean();
+    if (!existing) return null;
+    await this.assertDemoOnly(matchId, existing);
+
     const status = active ? 'LIVE' : 'PAUSED';
     const match = await Match.findOneAndUpdate(
       { matchId },
@@ -434,6 +471,7 @@ class MatchSimulator {
   async resetMatch(matchId) {
     const match = await Match.findOne({ matchId }).lean();
     if (!match) return null;
+    await this.assertDemoOnly(matchId, match);
 
     const lastBall = await Ball.findOne({ matchId }).sort({ seq: -1 }).lean();
     const lastSeq = Math.max(match.metadata?.lastSeq || 0, lastBall?.seq || 0);

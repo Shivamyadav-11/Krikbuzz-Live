@@ -46,6 +46,17 @@ flowchart LR
 | `winprobabilities` | `{ matchId, stateKey }` (unique), `{ matchId, seq }` | Deduplicated win probability snapshots & trend history |
 | `predictions` | `{ userId, matchId, innings, over }` (unique), `{ matchId, innings, over, status }` | Over run-bucket fan predictions & idempotent scoring |
 | `chats` | `{ matchId, moderationStatus, timestamp: -1 }`, `userId`, `moderationStatus`, `timestamp` | Approved live chat + rejected moderation audit logs |
+| `teams` | `teamId` (unique), `{ teamType, gender }`, `country`, `providerTeamId` (sparse) | Real international, franchise, domestic & placeholder team identities |
+| `competitions` | `competitionId` (unique), `{ category, gender, season }`, `scheduleStatus` | 2027 competitions tracking `ANNOUNCED`, `PARTIAL`, `PENDING` schedules |
+| `seasons` | `seasonId` (unique), `year` | Active cricket seasons (`2025-27`, `2026-27`, `2027`) |
+| `fixture_sources` | `sourceId` (unique) | Source attribution, rate limits & last sync health |
+| `fixtures` | `fixtureId` (unique), `dedupeKey` (unique), `{ sourceId, providerFixtureId }` (sparse unique), `{ istDate, startTimeUtc }`, `{ status, startTimeUtc }`, `{ competitionId, startTimeUtc }`, `{ teamA.teamId, teamB.teamId }` | Official real-world fixtures strictly isolated from `demo` simulator |
+| `sync_logs` | `{ startedAt: -1 }`, `{ sourceId, status }` | Secret-free synchronization history & error summaries |
+
+### 2b. 2027 Fixture Ingestion & Demo Isolation
+- **Provider Abstraction** (`backend/src/services/providers/`): `Official2027Provider` supplies verified official schedules (with explicit `PENDING` status for unannounced tournaments); `CricketDataProvider` integrates CricketData.org REST endpoints server-side when `CRICKET_API_KEY` is configured (with daily hit cap & status normalization).
+- **Distributed Sync Lock** (`fixtureSyncService.js`): Uses Redis atomic `SET key token NX PX ttlMs` + Lua release across backend replicas, with automatic safe in-memory fallback when Redis is unavailable.
+- **Demo Isolation**: `simulator.js` hard-blocks non-demo IDs and any match matching a `Fixture` record or `sourceType === 'REAL'`; `POST /api/matches/:id/simulate` returns `HTTP 403`. Frontend visibly badges simulated matches as `DEMO`.
 
 ### 3. Frontend (`frontend/src/`)
 - **`context/MatchContext.jsx`**: Central REST loader + Socket.IO `/ws` client with `seq` deduplication, reconnect `sync`, offline scoreboard caching, wicket browser notifications, and live `win_probability` state + trend history deduplicated by `stateKey`.

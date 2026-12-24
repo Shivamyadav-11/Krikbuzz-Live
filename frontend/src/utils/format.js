@@ -105,14 +105,60 @@ export function statusColor(status) {
     case 'LIVE':
       return 'border-live-bright/40 bg-live-bright/15 text-live-glow';
     case 'PAUSED':
+    case 'DELAYED':
+    case 'INTERRUPTED':
+    case 'POSTPONED':
       return 'border-amber-400/40 bg-amber-500/15 text-amber-300';
     case 'INNINGS_BREAK':
+    case 'STUMPS':
       return 'border-sky-400/40 bg-sky-500/15 text-sky-300';
     case 'COMPLETED':
       return 'border-slate-500/40 bg-slate-500/15 text-slate-300';
+    case 'ABANDONED':
+    case 'CANCELLED':
+      return 'border-rose-500/40 bg-rose-500/15 text-rose-300';
+    case 'UPCOMING':
+      return 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200';
     default:
       return 'border-navy-500 bg-navy-700 text-slate-300';
   }
+}
+
+export function formatFixtureDateIst(dateInput, startTimeConfirmed = true) {
+  if (!dateInput) return 'Date TBC';
+  const date = new Date(dateInput);
+  if (Number.isNaN(date.getTime())) return 'Date TBC';
+  const datePart = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+  if (!startTimeConfirmed) {
+    return `${datePart} • Time TBC`;
+  }
+  const timePart = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date);
+  return `${datePart} • ${timePart} IST`;
+}
+
+export function formatFixtureTimeOnlyIst(dateInput, startTimeConfirmed = true) {
+  if (!startTimeConfirmed) return 'Time TBC';
+  const date = new Date(dateInput);
+  if (Number.isNaN(date.getTime())) return 'Time TBC';
+  return (
+    new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(date) + ' IST'
+  );
 }
 
 export function requestWicketNotification(ball, teams) {

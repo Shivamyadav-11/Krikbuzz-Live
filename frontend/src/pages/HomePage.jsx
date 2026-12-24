@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import {
   Activity,
   Bot,
+  CalendarDays,
   ClipboardList,
   MessageSquare,
   ShieldCheck,
@@ -82,7 +83,11 @@ export default function HomePage() {
             commentary, next-over run predictions, moderated fan chat, and data-grounded match Q&A.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
-            <Link to="/match/demo" className="btn-primary">
+            <Link to="/fixtures" className="btn-primary">
+              <CalendarDays className="h-4 w-4" />
+              2027 Cricket Fixtures
+            </Link>
+            <Link to="/match/demo" className="btn-secondary">
               <Activity className="h-4 w-4" />
               Watch Demo Match Live
             </Link>

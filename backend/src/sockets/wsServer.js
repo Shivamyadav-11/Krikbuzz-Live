@@ -222,6 +222,16 @@ function broadcastWinProbability(matchId, payload) {
   ioInstance.to(`match:${matchId}`).emit('win_probability', payload);
 }
 
+function broadcastFixtureUpdate(fixturePayload) {
+  if (!ioInstance || !fixturePayload) return;
+  ioInstance.emit('fixture_update', fixturePayload);
+}
+
+function broadcastFixturesSynced(summaryPayload) {
+  if (!ioInstance || !summaryPayload) return;
+  ioInstance.emit('fixtures_synced', summaryPayload);
+}
+
 async function closeWebSocketServer() {
   if (ioInstance) {
     await new Promise((resolve) => ioInstance.close(() => resolve()));
@@ -241,5 +251,7 @@ module.exports = {
   broadcastInningsSummary,
   broadcastMatchReset,
   broadcastWinProbability,
+  broadcastFixtureUpdate,
+  broadcastFixturesSynced,
   closeWebSocketServer,
 };

@@ -87,6 +87,17 @@ const matchSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    isDemo: {
+      type: Boolean,
+      default: true,
+      index: true,
+    },
+    sourceType: {
+      type: String,
+      enum: ['DEMO', 'SIMULATED', 'REAL'],
+      default: 'DEMO',
+      index: true,
+    },
     inningsSummaries: {
       type: [inningsSummarySchema],
       default: [],

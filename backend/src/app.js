@@ -5,6 +5,7 @@ const env = require('./config/env');
 const healthRoutes = require('./routes/healthRoutes');
 const authRoutes = require('./routes/authRoutes');
 const matchRoutes = require('./routes/matchRoutes');
+const fixtureRoutes = require('./routes/fixtureRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const { AppError, notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
@@ -49,6 +50,7 @@ function createApp() {
   app.use('/api', healthRoutes);
   app.use('/api/auth', authRoutes);
   app.use('/api/matches', matchRoutes);
+  app.use('/api/fixtures', fixtureRoutes);
   app.use('/api/admin', adminRoutes);
 
   app.use(notFoundHandler);

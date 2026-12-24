@@ -133,9 +133,12 @@ async function simulateMatch(req, res, next) {
     const matchId = req.params.id;
     const { action = 'step', outcome = null } = req.body || {};
 
-    const exists = await Match.exists({ matchId });
-    if (!exists) {
+    const match = await Match.findOne({ matchId }).lean();
+    if (!match) {
       throw new AppError(404, `Match "${matchId}" not found`);
+    }
+    if (!simulator.isAllowedDemoMatch(matchId, match)) {
+      throw new AppError(403, 'Demo simulator cannot run on real-world fixtures');
     }
 
     if (action === 'start' || action === 'resume') {

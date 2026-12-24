@@ -4,6 +4,7 @@ import {
   Activity,
   BarChart3,
   Bot,
+  CalendarDays,
   ChevronDown,
   ClipboardList,
   Home,
@@ -31,6 +32,7 @@ export default function Navbar() {
 
   const navItems = [
     { to: '/', label: 'Home', icon: Home, end: true },
+    { to: '/fixtures', label: 'Fixtures', icon: CalendarDays },
     { to: `/match/${mid}`, label: 'Live', icon: Activity, end: true },
     { to: `/match/${mid}/scorecard`, label: 'Scorecard', icon: ClipboardList },
     { to: `/match/${mid}/predictions`, label: 'Predict', icon: Target },

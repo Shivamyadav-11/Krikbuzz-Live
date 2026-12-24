@@ -41,6 +41,14 @@ Krikbuzz Live is a production-quality, full-stack real-time cricket match centre
   - Handles Powerplay, Middle Overs, Death Overs, Innings Break, Completed/Tied matches, Super Overs, and missing data gracefully.
   - Real-time Socket.IO `win_probability` updates, smooth animated probability bar, team crests, Recharts trend chart, and deduplicated MongoDB snapshot history (`winprobabilities`).
   - Optional Gemini natural-language insight strictly explaining pre-calculated percentages (never invents probabilities).
+- **2027 Cricket Fixtures & Live Calendar System (`/fixtures`)**
+  - Provider-agnostic ingestion layer ([official2027Provider.js](./backend/src/services/providers/official2027Provider.js) + [cricketDataProvider.js](./backend/src/services/providers/cricketDataProvider.js)) covering international Men's & Women's cricket, ICC tournaments, franchise leagues, and domestic competitions.
+  - Strict data integrity: **zero fabricated fixtures, players, or fake live scores**; unannounced schedules explicitly flagged `PENDING`, unconfirmed clock times display `Time TBC`, and official placeholders (`Qualifier A`, `Qualifier B`, `TBD`) are marked until confirmed.
+  - Full UTC storage converted accurately to **`Asia/Kolkata` (IST)** for display and daily filtering (`Today`, `Tomorrow`, `Upcoming`, `Live`, `Completed`, `Full Calendar`, `2027 Competitions`).
+  - Verified status transitions (`UPCOMING`, `LIVE`, `INNINGS_BREAK`, `STUMPS`, `DELAYED`, `INTERRUPTED`, `COMPLETED`, `ABANDONED`, `POSTPONED`, `CANCELLED`) — never auto-promotes `UPCOMING` to `LIVE` based on clock time.
+  - Redis-backed distributed sync lock (`SyncLockManager`) with safe in-memory fallback, exponential backoff retry, idempotent upserts (`dedupeKey` + `{ sourceId, providerFixtureId }`), and live Socket.IO broadcasts (`fixture_update`, `fixtures_synced`).
+  - Strict **Demo Simulator Isolation**: real-world fixtures can never be targeted by the simulator (`HTTP 403`), and demo cards display an explicit `DEMO` badge.
+  - Admin **Fixtures & Sync Management** panel with manual sync triggers, provider coverage status (no secrets exposed), pending competition overview, and audit-logged fixture corrections.
 - **Bonus & Product Quality (M7)**
   - Responsive mobile-first dark-navy/live-green sports dashboard.
   - Interactive runs-per-over bar chart (Recharts) highlighting wicket overs.
@@ -115,7 +123,7 @@ JWT_EXPIRES_IN=7d
 CORS_ORIGIN=http://localhost:5173
 REDIS_URL=
 GEMINI_API_KEY=
-GEMINI_MODEL=gemini-2.0-flash
+GEMINI_MODEL=gemini-3.1-flash-lite
 SIMULATOR_ENABLED=true
 SIMULATOR_INTERVAL_MS=3000
 ADMIN_NAME=Match Admin
@@ -180,9 +188,39 @@ npm run verify:env
 | `GET` | `/api/admin/overview` | **ADMIN** | System stats, matches, users |
 | `GET` | `/api/admin/users` | **ADMIN** | Registered users list |
 | `GET` | `/api/admin/moderation` | **ADMIN** | Rejected chat moderation logs |
+| `GET` | `/api/fixtures` | Public | Filterable & paginated real 2027 fixtures (`view`, `date`, `from`, `to`, `competition`, `category`, `country`, `gender`, `format`, `team`, `status`, `search`, `page`, `limit`) |
+| `GET` | `/api/fixtures/summary` | Public | Today/Tomorrow/Live/Upcoming/Completed counts, calendar date counts & last sync info |
+| `GET` | `/api/fixtures/competitions` | Public | All 2027 competitions with `ANNOUNCED` / `PARTIAL` / `PENDING` schedule status |
+| `GET` | `/api/fixtures/teams` | Public | Real international, franchise & domestic teams (optional `?includePlaceholders=true`) |
+| `GET` | `/api/fixtures/:id` | Public | Single real fixture detail (isolated from demo matches) |
+| `GET` | `/api/admin/fixtures` | **ADMIN** | Admin fixture list with audit logs |
+| `GET` | `/api/admin/fixtures/sync-status` | **ADMIN** | Provider configuration (no API keys), lock backend, recent sync logs & pending schedules |
+| `POST` | `/api/admin/fixtures/sync` | **ADMIN** | Trigger manual fixture sync (`{ mode: "upcoming" \| "live", sourceId? }`) |
+| `PATCH` | `/api/admin/fixtures/:id` | **ADMIN** | Reconcile/correct fixture metadata or status with mandatory audit log entry |
+
+### 2027 Fixture Sync & Environment Variables
+
+```env
+# Optional external live cricket scores & rolling fixture API (server-side only; never exposed to browser)
+CRICKET_API_KEY=
+CRICKET_API_BASE_URL=https://api.cricapi.com/v1
+CRICKET_API_DAILY_LIMIT=90
+
+# Fixture sync scheduler (Redis distributed lock with safe in-memory fallback)
+FIXTURE_SYNC_ENABLED=true
+FIXTURE_SYNC_INTERVAL_MS=21600000
+LIVE_SYNC_INTERVAL_MS=60000
+FIXTURE_DISPLAY_TIMEZONE=Asia/Kolkata
+```
+
+Run manual fixture sync via CLI: `npm run sync:fixtures --prefix backend` (pass `-- --live` for live scores when `CRICKET_API_KEY` is configured).
+
+#### Supported 2027 Competitions & Schedule Status
+- **Announced / Partial Schedules Imported**: ICC Men's Cricket World Cup 2027 (`icc-cwc-2027`, South Africa/Zimbabwe/Namibia), Border-Gavaskar Trophy 2027 (`bgt-2027`), Men's Ashes 2027 (`ashes-2027`), ICC WTC Final 2027 window (`wtc-final-2027`), Women's Premier League 2027 (`wpl-2027`), SA20 2027 Season 5 (`sa20-2027`), Big Bash League 2026–27 Playoffs (`bbl-2026-27`).
+- **Pending Official Release (no fabricated fixtures)**: IPL 2027 (Mar 27 – May 30 window confirmed; match-by-match pending BCCI), PSL 2027, CPL 2027, The Hundred 2027, WBBL 2027, ILT20 (next edition), BPL 2027, Ranji Trophy, Vijay Hazare Trophy, Syed Mushtaq Ali Trophy, County Championship 2027, Women's International Cricket 2027 full FTP feed.
 
 **WebSocket Endpoint:** `ws://localhost:5000/ws?matchId=demo&since=<seq>` (Socket.IO `path: '/ws'`).
-Emits events: `ball`, `win_probability`, `chat_message`, `leaderboard_update`, `match_status`, `innings_summary`, and `match_reset`.
+Emits events: `ball`, `win_probability`, `chat_message`, `leaderboard_update`, `match_status`, `innings_summary`, `match_reset`, `fixture_update`, and `fixtures_synced`.
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for system diagrams, win probability modeling details, and MongoDB index design.
 
@@ -240,7 +278,7 @@ A ready-to-use Render Blueprint is included at [render.yaml](./render.yaml) (all
   - `CORS_ORIGIN=https://<your-frontend-domain>` (comma-separated if multiple; do **not** use `*`)
   - `REDIS_URL=rediss://...` (optional)
   - `GEMINI_API_KEY=<key>` (optional)
-  - `GEMINI_MODEL=gemini-2.0-flash`
+  - `GEMINI_MODEL=gemini-3.1-flash-lite`
   - `SIMULATOR_ENABLED=true`
   - `SIMULATOR_INTERVAL_MS=3000`
 - **Seed the Admin account once** (from a secure shell with production env vars set, then remove `ADMIN_PASSWORD` from runtime config if desired):

@@ -11,9 +11,12 @@ const {
   broadcastInningsSummary,
   broadcastMatchReset,
   broadcastWinProbability,
+  broadcastFixtureUpdate,
+  broadcastFixturesSynced,
   closeWebSocketServer,
 } = require('./sockets/wsServer');
 const simulator = require('./services/simulator');
+const fixtureSyncService = require('./services/fixtureSyncService');
 const { scoreOverPredictions } = require('./services/predictionService');
 const {
   generateBallCommentary,
@@ -65,6 +68,16 @@ async function startServer() {
 
   await simulator.init();
 
+  fixtureSyncService.registerHooks({
+    onFixtureUpdate: (fixtureObj) => {
+      broadcastFixtureUpdate(fixtureObj);
+    },
+    onFixturesSynced: (summaryObj) => {
+      broadcastFixturesSynced(summaryObj);
+    },
+  });
+  fixtureSyncService.startScheduler();
+
   httpServer.listen(env.port, () => {
     console.log(`[SERVER] Krikbuzz Live API listening on http://localhost:${env.port}`);
     console.log(`[SERVER] Socket.IO endpoint ready at ws://localhost:${env.port}/ws`);
@@ -72,6 +85,7 @@ async function startServer() {
 
   const shutdown = async (signal) => {
     console.log(`[SERVER] ${signal} received, shutting down gracefully...`);
+    fixtureSyncService.stopScheduler();
     simulator.stopAll();
     await closeWebSocketServer();
     await closeRedis();

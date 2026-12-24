@@ -34,6 +34,20 @@ services:
         value: 6000
       - key: GEMINI_MAX_RETRIES
         value: 1
+      - key: CRICKET_API_KEY
+        sync: false
+      - key: CRICKET_API_BASE_URL
+        value: https://api.cricapi.com/v1
+      - key: CRICKET_API_DAILY_LIMIT
+        value: 90
+      - key: FIXTURE_SYNC_ENABLED
+        value: "true"
+      - key: FIXTURE_SYNC_INTERVAL_MS
+        value: 21600000
+      - key: LIVE_SYNC_INTERVAL_MS
+        value: 60000
+      - key: FIXTURE_DISPLAY_TIMEZONE
+        value: Asia/Kolkata
       - key: SIMULATOR_ENABLED
         value: "true"
       - key: SIMULATOR_INTERVAL_MS

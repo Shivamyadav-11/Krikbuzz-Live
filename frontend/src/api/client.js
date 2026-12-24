@@ -58,12 +58,27 @@ export const matchAPI = {
     api.post(`/api/matches/${id}/simulate`, payload).then((r) => r.data),
 };
 
+export const fixtureAPI = {
+  list: (params = {}) => api.get('/api/fixtures', { params }).then((r) => r.data),
+  summary: () => api.get('/api/fixtures/summary').then((r) => r.data),
+  competitions: (params = {}) =>
+    api.get('/api/fixtures/competitions', { params }).then((r) => r.data),
+  teams: (params = {}) => api.get('/api/fixtures/teams', { params }).then((r) => r.data),
+  get: (id) => api.get(`/api/fixtures/${id}`).then((r) => r.data),
+};
+
 export const adminAPI = {
   overview: () => api.get('/api/admin/overview').then((r) => r.data),
   users: () => api.get('/api/admin/users').then((r) => r.data),
   moderation: () => api.get('/api/admin/moderation').then((r) => r.data),
   simulate: (id, action) =>
     api.post(`/api/matches/${id}/simulate`, { action }).then((r) => r.data),
+  fixtures: (params = {}) => api.get('/api/admin/fixtures', { params }).then((r) => r.data),
+  fixtureSyncStatus: () => api.get('/api/admin/fixtures/sync-status').then((r) => r.data),
+  syncFixtures: (payload = { mode: 'upcoming' }) =>
+    api.post('/api/admin/fixtures/sync', payload).then((r) => r.data),
+  updateFixture: (id, payload) =>
+    api.patch(`/api/admin/fixtures/${id}`, payload).then((r) => r.data),
 };
 
 export default api;

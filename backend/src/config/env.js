@@ -37,6 +37,13 @@ const env = {
   adminName: process.env.ADMIN_NAME || 'Match Admin',
   adminEmail: process.env.ADMIN_EMAIL || 'admin@krikbuzz.live',
   adminPassword: process.env.ADMIN_PASSWORD || '',
+  cricketApiKey: process.env.CRICKET_API_KEY || '',
+  cricketApiBaseUrl: (process.env.CRICKET_API_BASE_URL || 'https://api.cricapi.com/v1').replace(/\/$/, ''),
+  cricketApiDailyLimit: Math.max(10, Number(process.env.CRICKET_API_DAILY_LIMIT) || 90),
+  fixtureSyncEnabled: process.env.FIXTURE_SYNC_ENABLED !== 'false',
+  fixtureSyncIntervalMs: Math.max(60000, Number(process.env.FIXTURE_SYNC_INTERVAL_MS) || 6 * 60 * 60 * 1000),
+  liveSyncIntervalMs: Math.max(15000, Number(process.env.LIVE_SYNC_INTERVAL_MS) || 60000),
+  fixtureDisplayTimezone: process.env.FIXTURE_DISPLAY_TIMEZONE || 'Asia/Kolkata',
 };
 
 module.exports = env;

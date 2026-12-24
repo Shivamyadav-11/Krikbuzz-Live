@@ -9,21 +9,30 @@ export default function MatchCard({ match, onSelect }) {
   const teamB = match.teams?.teamB || 'Team B';
   const batting = match.teams?.batting || teamA;
 
+  const isDemo = match.isDemo !== false && match.sourceType !== 'REAL';
+
   return (
     <div className="card-hover flex flex-col justify-between p-5">
       <div>
         <div className="flex items-center justify-between gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${statusColor(
-              match.status
-            )}`}
-          >
-            {match.status === 'LIVE' && (
-              <span className="h-1.5 w-1.5 rounded-full bg-live-bright animate-pulse-live" />
+          <div className="flex items-center gap-1.5">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${statusColor(
+                match.status
+              )}`}
+            >
+              {match.status === 'LIVE' && (
+                <span className="h-1.5 w-1.5 rounded-full bg-live-bright animate-pulse-live" />
+              )}
+              <Radio className="h-3 w-3" />
+              {match.status}
+            </span>
+            {isDemo && (
+              <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                DEMO
+              </span>
             )}
-            <Radio className="h-3 w-3" />
-            {match.status}
-          </span>
+          </div>
           <span className="text-xs font-medium text-slate-400">
             {match.format || 'T20'} • ID: {match.matchId}
           </span>

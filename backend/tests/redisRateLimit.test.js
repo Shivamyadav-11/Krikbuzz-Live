@@ -2,9 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { EventEmitter } = require('node:events');
-const { Server } = require('socket.io');
-const { createAdapter } = require('@socket.io/redis-adapter');
-const { io: createClient } = require('socket.io-client');
+const WebSocket = require('ws');
+const { createWSHub } = require('../src/sockets/wsServer');
 const { createSlidingWindowRateLimiter } = require('../src/middleware/rateLimit');
 const { getRedisStatus, initRedis, closeRedis } = require('../src/config/redis');
 
@@ -108,7 +107,7 @@ test('Unreachable REDIS_URL redacts credentials, falls back safely, and shuts do
   await closeRedis();
 });
 
-test('Socket.IO Redis adapter broadcasts ball & win_probability across 2 server instances', async () => {
+test('Direct Redis pub/sub broadcasts ball & win_probability across 2 wsServer instances', async () => {
   const bus = new EventEmitter();
   bus.setMaxListeners(50);
 
@@ -119,15 +118,6 @@ test('Socket.IO Redis adapter broadcasts ball & win_probability across 2 server 
     client.isOpen = true;
     client.publish = async (channel, message) => {
       bus.emit(channel, message, channel);
-      for (const name of bus.eventNames()) {
-        if (typeof name === 'string' && name.startsWith('__pm:')) {
-          const pat = name.slice(5);
-          const prefix = pat.replace('*', '');
-          if (channel.startsWith(prefix)) {
-            bus.emit(name, message, channel);
-          }
-        }
-      }
       return 1;
     };
     client.subscribe = async (channel, listener) => {
@@ -135,22 +125,10 @@ test('Socket.IO Redis adapter broadcasts ball & win_probability across 2 server 
       subs.set(channel, handler);
       bus.on(channel, handler);
     };
-    client.pSubscribe = async (pattern, listener) => {
-      const key = `__pm:${pattern}`;
-      const handler = (msg, ch) => listener(msg, ch);
-      subs.set(key, handler);
-      bus.on(key, handler);
-    };
     client.unsubscribe = async (channel) => {
       const h = subs.get(channel);
       if (h) bus.off(channel, h);
       subs.delete(channel);
-    };
-    client.pUnsubscribe = async (pattern) => {
-      const key = `__pm:${pattern}`;
-      const h = subs.get(key);
-      if (h) bus.off(key, h);
-      subs.delete(key);
     };
     client.duplicate = () => createBusClient();
     return client;
@@ -163,11 +141,11 @@ test('Socket.IO Redis adapter broadcasts ball & win_probability across 2 server 
 
   const s1 = http.createServer();
   const s2 = http.createServer();
-  const io1 = new Server(s1, { path: '/ws', adapter: createAdapter(pub1, sub1) });
-  const io2 = new Server(s2, { path: '/ws', adapter: createAdapter(pub2, sub2) });
+  const hub1 = createWSHub({ instanceId: 'inst-1' });
+  const hub2 = createWSHub({ instanceId: 'inst-2' });
 
-  io1.on('connection', (sock) => sock.join('match:demo'));
-  io2.on('connection', (sock) => sock.join('match:demo'));
+  await hub1.init(s1, { redisPub: pub1, redisSub: sub1 });
+  await hub2.init(s2, { redisPub: pub2, redisSub: sub2 });
 
   await Promise.all([
     new Promise((r) => s1.listen(0, r)),
@@ -175,34 +153,29 @@ test('Socket.IO Redis adapter broadcasts ball & win_probability across 2 server 
   ]);
   const p2 = s2.address().port;
 
-  const clientOn2 = createClient(`http://127.0.0.1:${p2}`, {
-    path: '/ws',
-    transports: ['websocket'],
+  const clientOn2 = new WebSocket(`ws://127.0.0.1:${p2}/ws?matchId=demo`);
+  await new Promise((resolve, reject) => {
+    clientOn2.on('open', resolve);
+    clientOn2.on('error', reject);
   });
-  await new Promise((resolve) => clientOn2.on('connect', resolve));
 
   const received = {};
   const done = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Cross-instance broadcast timed out')), 3000);
-    const maybeDone = () => {
+    clientOn2.on('message', (raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.type === 'ball') received.ball = msg;
+      if (msg.type === 'win_probability') received.wp = msg;
       if (received.ball && received.wp) {
         clearTimeout(timer);
         resolve();
       }
-    };
-    clientOn2.on('ball', (b) => {
-      received.ball = b;
-      maybeDone();
-    });
-    clientOn2.on('win_probability', (wp) => {
-      received.wp = wp;
-      maybeDone();
     });
   });
 
-  // Emit ONLY from Instance 1 — client connected ONLY to Instance 2 must receive both!
-  io1.to('match:demo').emit('ball', { type: 'ball', seq: 99, matchId: 'demo', runs: 6 });
-  io1.to('match:demo').emit('win_probability', {
+  // Emit ONLY from Instance 1 — plain ws client connected ONLY to Instance 2 must receive both!
+  hub1.broadcastBall('demo', { seq: 99, matchId: 'demo', runs: 6 });
+  hub1.broadcastWinProbability('demo', {
     matchId: 'demo',
     seq: 99,
     teamAProbability: 72,
@@ -210,12 +183,15 @@ test('Socket.IO Redis adapter broadcasts ball & win_probability across 2 server 
   });
 
   await done;
+  assert.equal(received.ball.type, 'ball');
   assert.equal(received.ball.seq, 99);
+  assert.equal(received.wp.type, 'win_probability');
   assert.equal(received.wp.teamAProbability + received.wp.teamBProbability, 100);
 
   clientOn2.close();
+  await Promise.all([hub1.close(), hub2.close()]);
   await Promise.all([
-    new Promise((r) => io1.close(r)),
-    new Promise((r) => io2.close(r)),
+    new Promise((r) => s1.close(r)),
+    new Promise((r) => s2.close(r)),
   ]);
 });

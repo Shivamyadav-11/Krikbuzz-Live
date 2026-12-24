@@ -1,7 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { io } from 'socket.io-client';
 import { matchAPI, WS_BASE } from '../api/client';
 import { requestWicketNotification } from '../utils/format';
+
+function buildWsUrl(base, params = {}) {
+  const origin = base || window.location.origin;
+  const wsOrigin = origin.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:').replace(/\/$/, '');
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+  }
+  const queryStr = qs.toString();
+  return `${wsOrigin}/ws${queryStr ? `?${queryStr}` : ''}`;
+}
 
 const MatchContext = createContext(null);
 
@@ -241,118 +251,154 @@ export function MatchProvider({ children }) {
   }, [activeMatchId, refreshMatches, loadMatchData]);
 
   useEffect(() => {
-    if (socketRef.current) {
-      socketRef.current.disconnect();
-      socketRef.current = null;
-    }
+    let closedByCleanup = false;
+    let reconnectTimer = null;
+    let attempt = 0;
 
-    setConnectionState('connecting');
-    const socket = io(WS_BASE, {
-      path: '/ws',
-      transports: ['websocket', 'polling'],
-      query: {
+    const connect = () => {
+      if (closedByCleanup) return;
+      setConnectionState(attempt === 0 ? 'connecting' : 'reconnecting');
+
+      const wsUrl = buildWsUrl(WS_BASE, {
         matchId: activeMatchId,
-        since: String(lastSeqRef.current || 0),
-      },
-      reconnection: true,
-      reconnectionAttempts: Infinity,
-      reconnectionDelay: 1000,
-      reconnectionDelayMax: 5000,
-    });
+        since: lastSeqRef.current || 0,
+      });
+      const ws = new WebSocket(wsUrl);
+      socketRef.current = ws;
 
-    socketRef.current = socket;
-
-    socket.on('connect', () => {
-      setConnectionState('connected');
-      socket.emit('sync', { matchId: activeMatchId, since: lastSeqRef.current || 0 });
-    });
-
-    socket.io.on('reconnect_attempt', () => {
-      socket.io.opts.query = {
-        matchId: activeMatchId,
-        since: String(lastSeqRef.current || 0),
+      ws.onopen = () => {
+        attempt = 0;
+        setConnectionState('connected');
       };
-      setConnectionState('reconnecting');
-    });
 
-    socket.on('disconnect', () => {
-      setConnectionState('disconnected');
-    });
-
-    socket.on('connect_error', () => {
-      setConnectionState('disconnected');
-    });
-
-    socket.on('ball', (ballEvent) => {
-      if (ballEvent?.matchId && ballEvent.matchId !== activeMatchId) return;
-      appendBall(ballEvent, activeMatchId, Boolean(ballEvent?.replayed));
-    });
-
-    socket.on('match_status', (statusPayload) => {
-      if (statusPayload?.matchId && statusPayload.matchId !== activeMatchId) return;
-      setMatch((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: statusPayload.status || prev.status,
-              simulatorActive:
-                typeof statusPayload.simulatorActive === 'boolean'
-                  ? statusPayload.simulatorActive
-                  : prev.simulatorActive,
-            }
-          : prev
-      );
-      refreshMatches();
-    });
-
-    socket.on('chat_message', (msg) => {
-      if (msg?.matchId && msg.matchId !== activeMatchId) return;
-      appendChat(msg);
-    });
-
-    socket.on('leaderboard_update', (payload) => {
-      if (payload?.matchId && payload.matchId !== activeMatchId) return;
-      if (Array.isArray(payload?.leaderboard)) {
-        setLeaderboard(payload.leaderboard);
-      } else {
-        refreshLeaderboard(activeMatchId);
-      }
-    });
-
-    socket.on('innings_summary', (summary) => {
-      if (!summary) return;
-      setInningsSummaries((prev) => {
-        const filtered = prev.filter((s) => s.innings !== summary.innings);
-        return [...filtered, summary].sort((a, b) => a.innings - b.innings);
-      });
-    });
-
-    socket.on('match_reset', (payload) => {
-      if (payload?.matchId && payload.matchId !== activeMatchId) return;
-      loadMatchData(activeMatchId);
-    });
-
-    socket.on('win_probability', (wp) => {
-      if (!wp || (wp.matchId && wp.matchId !== activeMatchId)) return;
-      setWinProbability(wp);
-      setWinProbHistory((prev) => {
-        const key = wp.stateKey || `${wp.innings}-${wp.over}-${wp.ball}-${wp.seq}`;
-        const existingIdx = prev.findIndex(
-          (item) => (item.stateKey || `${item.innings}-${item.over}-${item.ball}-${item.seq}`) === key
-        );
-        if (existingIdx >= 0) {
-          const copy = [...prev];
-          copy[existingIdx] = wp;
-          return copy;
+      ws.onmessage = (event) => {
+        let msg;
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          return;
         }
-        const next = [...prev, wp].sort((a, b) => (a.seq || 0) - (b.seq || 0));
-        return next.length > 150 ? next.slice(next.length - 150) : next;
-      });
-    });
+        if (!msg || typeof msg !== 'object') return;
+
+        switch (msg.type) {
+          case 'ball':
+            if (msg.matchId && msg.matchId !== activeMatchId) return;
+            appendBall(msg, activeMatchId, Boolean(msg.replayed));
+            break;
+          case 'ball_update':
+            if (msg.matchId && msg.matchId !== activeMatchId) return;
+            setBalls((prev) =>
+              prev.map((b) =>
+                b.seq === msg.seq
+                  ? { ...b, commentary: msg.commentary ?? b.commentary, aiEnhanced: Boolean(msg.aiEnhanced) }
+                  : b
+              )
+            );
+            setMatch((prev) =>
+              prev && prev.matchId === activeMatchId && prev.metadata?.lastSeq === msg.seq
+                ? {
+                    ...prev,
+                    metadata: {
+                      ...(prev.metadata || {}),
+                      lastCommentary: msg.commentary ?? prev.metadata?.lastCommentary,
+                    },
+                  }
+                : prev
+            );
+            break;
+          case 'match_status':
+            if (msg.matchId && msg.matchId !== activeMatchId) return;
+            setMatch((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    status: msg.status || prev.status,
+                    simulatorActive:
+                      typeof msg.simulatorActive === 'boolean'
+                        ? msg.simulatorActive
+                        : prev.simulatorActive,
+                  }
+                : prev
+            );
+            refreshMatches();
+            break;
+          case 'chat_message':
+            if (msg.matchId && msg.matchId !== activeMatchId) return;
+            appendChat(msg);
+            break;
+          case 'leaderboard_update':
+            if (msg.matchId && msg.matchId !== activeMatchId) return;
+            if (Array.isArray(msg.leaderboard)) {
+              setLeaderboard(msg.leaderboard);
+            } else {
+              refreshLeaderboard(activeMatchId);
+            }
+            break;
+          case 'innings_summary':
+            setInningsSummaries((prev) => {
+              const filtered = prev.filter((s) => s.innings !== msg.innings);
+              return [...filtered, msg].sort((a, b) => a.innings - b.innings);
+            });
+            break;
+          case 'match_reset':
+            if (msg.matchId && msg.matchId !== activeMatchId) return;
+            loadMatchData(activeMatchId);
+            break;
+          case 'win_probability': {
+            if (msg.matchId && msg.matchId !== activeMatchId) return;
+            setWinProbability(msg);
+            setWinProbHistory((prev) => {
+              const key = msg.stateKey || `${msg.innings}-${msg.over}-${msg.ball}-${msg.seq}`;
+              const existingIdx = prev.findIndex(
+                (item) =>
+                  (item.stateKey || `${item.innings}-${item.over}-${item.ball}-${item.seq}`) === key
+              );
+              if (existingIdx >= 0) {
+                const copy = [...prev];
+                copy[existingIdx] = msg;
+                return copy;
+              }
+              const next = [...prev, msg].sort((a, b) => (a.seq || 0) - (b.seq || 0));
+              return next.length > 150 ? next.slice(next.length - 150) : next;
+            });
+            break;
+          }
+          default:
+            break;
+        }
+      };
+
+      ws.onerror = () => {
+        setConnectionState('disconnected');
+      };
+
+      ws.onclose = () => {
+        if (closedByCleanup) return;
+        setConnectionState('reconnecting');
+        // Exponential backoff with jitter (capped at 10s)
+        const base = Math.min(1000 * Math.pow(2, attempt), 10000);
+        const jitter = Math.floor(Math.random() * 500);
+        attempt += 1;
+        reconnectTimer = setTimeout(connect, base + jitter);
+      };
+    };
+
+    connect();
 
     return () => {
-      socket.disconnect();
-      socketRef.current = null;
+      closedByCleanup = true;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (socketRef.current) {
+        try {
+          socketRef.current.close();
+        } catch {
+          // Ignore
+        }
+        socketRef.current = null;
+      }
       if (scorecardTimerRef.current) {
         clearTimeout(scorecardTimerRef.current);
         scorecardTimerRef.current = null;

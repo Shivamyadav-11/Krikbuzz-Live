@@ -34,7 +34,7 @@ export default function HomePage() {
     {
       icon: Zap,
       title: 'Live Ball-by-Ball Engine',
-      desc: 'Persistent demo match delivering every 3 seconds with Socket.IO replay & zero lost balls.',
+      desc: 'Persistent demo match delivering every 3 seconds with WebSocket replay & zero lost balls.',
       to: '/match/demo',
       cta: 'Open Live Centre',
     },

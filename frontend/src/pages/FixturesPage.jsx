@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { io } from 'socket.io-client';
 import {
   Calendar,
   CalendarDays,
@@ -105,21 +104,51 @@ export default function FixturesPage() {
     loadFixtures();
   }, [loadFixtures]);
 
-  // Real-time fixture status / live score updates via Socket.IO
+  // Real-time fixture status / live score updates via native WebSocket
   useEffect(() => {
-    const socket = io(WS_BASE, { path: '/ws', transports: ['websocket', 'polling'] });
-    socket.on('fixture_update', (updated) => {
-      if (!updated?.fixtureId) return;
-      setFixtures((prev) =>
-        prev.map((f) => (f.fixtureId === updated.fixtureId ? { ...f, ...updated } : f))
-      );
-      loadSummaryAndCompetitions();
-    });
-    socket.on('fixtures_synced', () => {
-      loadSummaryAndCompetitions();
-      loadFixtures();
-    });
-    return () => socket.disconnect();
+    let closed = false;
+    let timer = null;
+    let attempt = 0;
+    let ws = null;
+
+    const connect = () => {
+      if (closed) return;
+      const origin = WS_BASE || window.location.origin;
+      const wsUrl = `${origin.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:').replace(/\/$/, '')}/ws?matchId=fixtures`;
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        attempt = 0;
+      };
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg?.type === 'fixture_update' && msg.fixtureId) {
+            setFixtures((prev) =>
+              prev.map((f) => (f.fixtureId === msg.fixtureId ? { ...f, ...msg } : f))
+            );
+            loadSummaryAndCompetitions();
+          } else if (msg?.type === 'fixtures_synced') {
+            loadSummaryAndCompetitions();
+            loadFixtures();
+          }
+        } catch {
+          // Ignore malformed frames
+        }
+      };
+      ws.onclose = () => {
+        if (closed) return;
+        const delay = Math.min(1000 * Math.pow(2, attempt), 10000) + Math.floor(Math.random() * 400);
+        attempt += 1;
+        timer = setTimeout(connect, delay);
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      if (ws) ws.close();
+    };
   }, [loadFixtures, loadSummaryAndCompetitions]);
 
   const calendarCountMap = useMemo(() => {

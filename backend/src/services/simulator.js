@@ -22,6 +22,7 @@ class MatchSimulator {
     this.inFlight = new Set(); // prevent overlapping writes per matchId
     this.hooks = {
       onBall: null, // (ballObj, matchObj, meta) => void
+      onBallUpdate: null, // (ballUpdateObj) => void
       onOverComplete: null, // async (matchId, innings, over) => void
       onInningsEnd: null, // async (matchObj, innings) => void
       onMatchStatus: null, // (matchObj) => void
@@ -437,6 +438,14 @@ class MatchSimulator {
               { matchId, 'metadata.lastSeq': savedBall.seq },
               { $set: { 'metadata.lastCommentary': aiLine } }
             );
+            if (this.hooks.onBallUpdate) {
+              this.hooks.onBallUpdate({
+                matchId,
+                seq: savedBall.seq,
+                commentary: aiLine,
+                aiEnhanced: true,
+              });
+            }
           })
           .catch(() => {});
       }

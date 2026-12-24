@@ -6,6 +6,7 @@ const createApp = require('./app');
 const {
   initWebSocketServer,
   broadcastBall,
+  broadcastBallUpdate,
   broadcastLeaderboard,
   broadcastMatchStatus,
   broadcastInningsSummary,
@@ -36,6 +37,9 @@ async function startServer() {
   simulator.registerHooks({
     onBall: (ballEvent) => {
       broadcastBall(ballEvent.matchId, ballEvent);
+    },
+    onBallUpdate: (ballUpdate) => {
+      broadcastBallUpdate(ballUpdate.matchId, ballUpdate);
     },
     onOverComplete: async (matchId, innings, over) => {
       const { scoredCount, leaderboard } = await scoreOverPredictions(matchId, innings, over);

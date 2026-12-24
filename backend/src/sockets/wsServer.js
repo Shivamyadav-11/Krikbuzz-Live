@@ -1,13 +1,14 @@
-const { Server } = require('socket.io');
+const crypto = require('crypto');
+const { URL } = require('url');
+const { WebSocketServer, WebSocket } = require('ws');
 const Ball = require('../models/Ball');
-const env = require('../config/env');
 const { getRedisClient, createRedisDuplicate } = require('../config/redis');
-
-let ioInstance = null;
-let adapterMode = 'in-memory';
 
 const MATCH_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const MAX_REPLAY_BATCH = 500;
+const DEFAULT_PING_INTERVAL_MS = 25000;
+const DEFAULT_MAX_BUFFERED_BYTES = 1024 * 1024; // 1 MB slow-consumer threshold
+const REDIS_WS_CHANNEL = 'krikbuzz:ws:events';
 
 function sanitizeMatchId(raw) {
   if (typeof raw !== 'string') return 'demo';
@@ -41,217 +42,336 @@ function serializeBall(b) {
   };
 }
 
-async function replayMissedBalls(socket, matchId, sinceSeq) {
-  const safeSince = Number.isFinite(Number(sinceSeq)) ? Math.max(0, Number(sinceSeq)) : 0;
-  try {
-    // Uses unique compound index { matchId: 1, seq: 1 } and bounds memory per reconnect
-    const missed = await Ball.find({
-      matchId,
-      seq: { $gt: safeSince },
-    })
-      .sort({ seq: 1 })
-      .limit(MAX_REPLAY_BATCH)
-      .lean();
-
-    for (const ballDoc of missed) {
-      socket.emit('ball', {
-        ...serializeBall(ballDoc),
-        replayed: true,
-      });
+function sendFrame(ws, serializedJson, maxBufferedBytes) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  if (ws.bufferedAmount > maxBufferedBytes) {
+    // Drop slow consumers so they don't bloat server memory or stall other clients
+    try {
+      ws.terminate();
+    } catch {
+      // Ignore termination errors
     }
-  } catch (err) {
-    console.error(`[WS] Replay failed for ${matchId} since=${safeSince}:`, err.message);
+    return false;
+  }
+  try {
+    ws.send(serializedJson);
+    return true;
+  } catch {
+    return false;
   }
 }
 
-async function setupRedisAdapter(io) {
-  const pubClient = getRedisClient();
-  if (!pubClient) {
-    adapterMode = 'in-memory';
-    console.log('[WS] Using in-memory Socket.IO adapter');
-    return false;
+/**
+ * Factory creating an isolated WebSocket hub instance (handy for multi-instance Redis pub/sub tests).
+ */
+function createWSHub({
+  pingIntervalMs = DEFAULT_PING_INTERVAL_MS,
+  maxBufferedBytes = DEFAULT_MAX_BUFFERED_BYTES,
+  instanceId = crypto.randomBytes(6).toString('hex'),
+  channel = REDIS_WS_CHANNEL,
+} = {}) {
+  let wss = null;
+  let heartbeatTimer = null;
+  let pubClient = null;
+  let subClient = null;
+  let adapterMode = 'in-memory';
+  const rooms = new Map(); // matchId -> Set<WebSocket>
+  const allClients = new Set();
+
+  function addClientToRoom(ws, matchId) {
+    const cleanId = sanitizeMatchId(matchId);
+    if (ws._matchId && ws._matchId !== cleanId) {
+      removeClientFromRoom(ws);
+    }
+    if (!rooms.has(cleanId)) {
+      rooms.set(cleanId, new Set());
+    }
+    rooms.get(cleanId).add(ws);
+    ws._matchId = cleanId;
   }
 
-  try {
-    const subClient = await createRedisDuplicate();
-    if (!subClient) {
+  function removeClientFromRoom(ws) {
+    const mid = ws._matchId;
+    if (!mid) return;
+    const set = rooms.get(mid);
+    if (set) {
+      set.delete(ws);
+      if (set.size === 0) rooms.delete(mid);
+    }
+    ws._matchId = null;
+  }
+
+  function removeClient(ws) {
+    removeClientFromRoom(ws);
+    allClients.delete(ws);
+  }
+
+  function deliverLocal(matchId, serializedJson) {
+    if (matchId === null) {
+      for (const client of allClients) {
+        if (!sendFrame(client, serializedJson, maxBufferedBytes) && client.readyState !== WebSocket.OPEN) {
+          removeClient(client);
+        }
+      }
+      return;
+    }
+
+    const set = rooms.get(matchId);
+    if (!set || set.size === 0) return;
+    for (const client of set) {
+      if (!sendFrame(client, serializedJson, maxBufferedBytes) && client.readyState !== WebSocket.OPEN) {
+        removeClient(client);
+      }
+    }
+  }
+
+  function emitEvent(matchId, type, payload = {}) {
+    if (!wss) return;
+    const frame =
+      payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? { ...payload, type }
+        : { type, data: payload };
+    if (matchId !== null && frame.matchId === undefined) {
+      frame.matchId = matchId;
+    }
+
+    // Serialize ONCE, then fan out to all matching sockets
+    const serialized = JSON.stringify(frame);
+    deliverLocal(matchId, serialized);
+
+    // Publish to other backend instances via direct Redis pub/sub
+    if (adapterMode === 'redis' && pubClient && pubClient.isReady) {
+      const envelope = JSON.stringify({ origin: instanceId, matchId, payload: serialized });
+      pubClient.publish(channel, envelope).catch((err) => {
+        console.warn(`[WS] Redis publish error (${err.message})`);
+      });
+    }
+  }
+
+  async function replayMissedBalls(ws, matchId, sinceSeq) {
+    const safeSince = Number.isFinite(Number(sinceSeq)) ? Math.max(0, Number(sinceSeq)) : 0;
+    try {
+      const missed = await Ball.find({
+        matchId,
+        seq: { $gt: safeSince },
+      })
+        .sort({ seq: 1 })
+        .limit(MAX_REPLAY_BATCH)
+        .lean();
+
+      for (const ballDoc of missed) {
+        if (ws.readyState !== WebSocket.OPEN) break;
+        const json = JSON.stringify({ ...serializeBall(ballDoc), replayed: true });
+        sendFrame(ws, json, maxBufferedBytes);
+      }
+    } catch (err) {
+      console.error(`[WS] Replay failed for ${matchId} since=${safeSince}:`, err.message);
+    }
+  }
+
+  async function setupRedisPubSub(redisPubOverride = null, redisSubOverride = null) {
+    const basePub = redisPubOverride || getRedisClient();
+    if (!basePub) {
       adapterMode = 'in-memory';
-      console.warn('[WS] Could not create Redis subClient; using in-memory adapter');
+      console.log('[WS] Using in-memory WebSocket broadcast mode');
       return false;
     }
 
-    const { createAdapter } = require('@socket.io/redis-adapter');
-    io.adapter(createAdapter(pubClient, subClient));
-    adapterMode = 'redis';
-    console.log('[WS] Redis pub/sub adapter enabled for multi-instance broadcasting');
-    return true;
-  } catch (err) {
-    adapterMode = 'in-memory';
-    console.warn(`[WS] Redis adapter unavailable (${err.message}); using in-memory adapter`);
-    return false;
+    try {
+      const dupSub = redisSubOverride || (await createRedisDuplicate());
+      if (!dupSub) {
+        adapterMode = 'in-memory';
+        console.warn('[WS] Could not create Redis subscriber; using in-memory mode');
+        return false;
+      }
+
+      await dupSub.subscribe(channel, (message) => {
+        try {
+          const parsed = JSON.parse(message);
+          if (!parsed || parsed.origin === instanceId || typeof parsed.payload !== 'string') {
+            return;
+          }
+          deliverLocal(parsed.matchId ?? null, parsed.payload);
+        } catch {
+          // Ignore malformed pub/sub messages
+        }
+      });
+
+      pubClient = basePub;
+      subClient = dupSub;
+      adapterMode = 'redis';
+      console.log('[WS] Direct Redis pub/sub enabled for multi-instance WebSocket broadcasting');
+      return true;
+    } catch (err) {
+      adapterMode = 'in-memory';
+      console.warn(`[WS] Redis pub/sub unavailable (${err.message}); using in-memory mode`);
+      return false;
+    }
   }
-}
 
-function getCorsOrigins() {
-  const list = env.corsOrigin
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
-  if (env.isProduction) {
-    return list.filter((o) => o !== '*');
-  }
-  return list.length > 0 ? list : '*';
-}
+  async function init(httpServer, { redisPub = null, redisSub = null } = {}) {
+    wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+    await setupRedisPubSub(redisPub, redisSub);
 
-async function initWebSocketServer(httpServer) {
-  const origins = getCorsOrigins();
-  const io = new Server(httpServer, {
-    path: '/ws',
-    cors: {
-      origin: origins,
-      methods: ['GET', 'POST'],
-      credentials: origins !== '*',
-    },
-    pingInterval: 25000,
-    pingTimeout: 20000,
-  });
+    wss.on('connection', (ws, req) => {
+      ws.isAlive = true;
+      ws.on('pong', () => {
+        ws.isAlive = true;
+      });
 
-  await setupRedisAdapter(io);
+      const parsedUrl = new URL(req.url || '/ws', 'http://localhost');
+      const matchId = sanitizeMatchId(parsedUrl.searchParams.get('matchId'));
+      const rawSince = parsedUrl.searchParams.get('since');
+      const sinceParam = rawSince !== null && rawSince !== '' ? Number(rawSince) : NaN;
 
-  io.on('connection', async (socket) => {
-    const query = socket.handshake.query || {};
-    const matchId = sanitizeMatchId(query.matchId);
-    const sinceParam = query.since !== undefined ? Number(query.since) : NaN;
-    const room = `match:${matchId}`;
+      allClients.add(ws);
+      addClientToRoom(ws, matchId);
 
-    await socket.join(room);
-    socket.data.matchId = matchId;
-    socket.data.lastSynced = Number.isFinite(sinceParam) ? sinceParam : 0;
+      if (Number.isFinite(sinceParam) && sinceParam >= 0) {
+        replayMissedBalls(ws, matchId, sinceParam);
+      }
 
-    if (Number.isFinite(sinceParam) && sinceParam >= 0) {
-      await replayMissedBalls(socket, matchId, sinceParam);
+      // Optional client control messages (plain WS clients do NOT need to send anything)
+      ws.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(String(raw));
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.type === 'sync') {
+            const target = msg.matchId ? sanitizeMatchId(msg.matchId) : ws._matchId || 'demo';
+            addClientToRoom(ws, target);
+            const since = Number.isFinite(Number(msg.since)) ? Number(msg.since) : 0;
+            replayMissedBalls(ws, target, since);
+          } else if (msg.type === 'join_match' && typeof msg.matchId === 'string') {
+            addClientToRoom(ws, msg.matchId);
+          }
+        } catch {
+          // Ignore non-JSON or unrecognized client messages safely
+        }
+      });
+
+      ws.on('close', () => removeClient(ws));
+      ws.on('error', () => removeClient(ws));
+    });
+
+    heartbeatTimer = setInterval(() => {
+      for (const ws of allClients) {
+        if (ws.isAlive === false) {
+          removeClient(ws);
+          try {
+            ws.terminate();
+          } catch {
+            // Ignore
+          }
+          continue;
+        }
+        ws.isAlive = false;
+        try {
+          ws.ping();
+        } catch {
+          removeClient(ws);
+        }
+      }
+    }, pingIntervalMs);
+    if (typeof heartbeatTimer.unref === 'function') {
+      heartbeatTimer.unref();
     }
 
-    socket.on('sync', async (payload = {}) => {
-      const targetMatchId =
-        typeof payload.matchId === 'string' && payload.matchId.trim()
-          ? sanitizeMatchId(payload.matchId)
-          : socket.data.matchId || 'demo';
+    return wss;
+  }
 
-      if (targetMatchId !== socket.data.matchId) {
-        if (socket.data.matchId) {
-          await socket.leave(`match:${socket.data.matchId}`);
-        }
-        await socket.join(`match:${targetMatchId}`);
-        socket.data.matchId = targetMatchId;
+  function getStatus() {
+    return {
+      adapter: adapterMode,
+      transport: 'ws',
+      connectedClients: allClients.size,
+      activeRooms: rooms.size,
+    };
+  }
+
+  async function close() {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    if (subClient && typeof subClient.unsubscribe === 'function') {
+      try {
+        await subClient.unsubscribe(channel);
+      } catch {
+        // Ignore cleanup errors
       }
-
-      const since = Number.isFinite(Number(payload.since)) ? Number(payload.since) : 0;
-      await replayMissedBalls(socket, targetMatchId, since);
-    });
-
-    socket.on('join_match', async (nextMatchId) => {
-      if (typeof nextMatchId !== 'string' || !MATCH_ID_RE.test(nextMatchId.trim())) return;
-      const cleanId = nextMatchId.trim();
-      if (socket.data.matchId) {
-        await socket.leave(`match:${socket.data.matchId}`);
+    }
+    for (const ws of allClients) {
+      try {
+        ws.close();
+      } catch {
+        // Ignore
       }
-      await socket.join(`match:${cleanId}`);
-      socket.data.matchId = cleanId;
-    });
+    }
+    allClients.clear();
+    rooms.clear();
+    if (wss) {
+      await new Promise((resolve) => wss.close(() => resolve()));
+      wss = null;
+    }
+    pubClient = null;
+    subClient = null;
+    adapterMode = 'in-memory';
+  }
 
-    socket.on('disconnect', () => {
-      // Cleanup handled automatically by Socket.IO
-    });
-  });
-
-  ioInstance = io;
-  return io;
-}
-
-function getIO() {
-  return ioInstance;
-}
-
-function getWSStatus() {
   return {
-    adapter: adapterMode,
-    connectedClients: ioInstance ? ioInstance.engine.clientsCount : 0,
+    init,
+    getWSS: () => wss,
+    getStatus,
+    emitEvent,
+    close,
+    broadcastBall: (matchId, ballPayload) => emitEvent(matchId, 'ball', ballPayload),
+    broadcastBallUpdate: (matchId, ballUpdatePayload) =>
+      emitEvent(matchId, 'ball_update', ballUpdatePayload),
+    broadcastChat: (matchId, chatPayload) => emitEvent(matchId, 'chat_message', chatPayload),
+    broadcastLeaderboard: (matchId, leaderboard) =>
+      emitEvent(matchId, 'leaderboard_update', { matchId, leaderboard }),
+    broadcastMatchStatus: (match) => {
+      if (!match?.matchId) return;
+      emitEvent(match.matchId, 'match_status', {
+        matchId: match.matchId,
+        status: match.status,
+        simulatorActive: match.simulatorActive,
+      });
+    },
+    broadcastInningsSummary: (matchId, summary) =>
+      emitEvent(matchId, 'innings_summary', summary),
+    broadcastMatchReset: (matchId) => emitEvent(matchId, 'match_reset', { matchId }),
+    broadcastWinProbability: (matchId, payload) => {
+      if (!payload) return;
+      emitEvent(matchId, 'win_probability', payload);
+    },
+    broadcastFixtureUpdate: (fixturePayload) => {
+      if (!fixturePayload) return;
+      emitEvent(null, 'fixture_update', fixturePayload);
+    },
+    broadcastFixturesSynced: (summaryPayload) => {
+      if (!summaryPayload) return;
+      emitEvent(null, 'fixtures_synced', summaryPayload);
+    },
   };
 }
 
-function broadcastBall(matchId, ballPayload) {
-  if (!ioInstance) return;
-  ioInstance.to(`match:${matchId}`).emit('ball', ballPayload);
-}
-
-function broadcastChat(matchId, chatPayload) {
-  if (!ioInstance) return;
-  ioInstance.to(`match:${matchId}`).emit('chat_message', chatPayload);
-}
-
-function broadcastLeaderboard(matchId, leaderboard) {
-  if (!ioInstance) return;
-  ioInstance.to(`match:${matchId}`).emit('leaderboard_update', {
-    matchId,
-    leaderboard,
-  });
-}
-
-function broadcastMatchStatus(match) {
-  if (!ioInstance || !match?.matchId) return;
-  ioInstance.to(`match:${match.matchId}`).emit('match_status', {
-    matchId: match.matchId,
-    status: match.status,
-    simulatorActive: match.simulatorActive,
-  });
-}
-
-function broadcastInningsSummary(matchId, summary) {
-  if (!ioInstance) return;
-  ioInstance.to(`match:${matchId}`).emit('innings_summary', summary);
-}
-
-function broadcastMatchReset(matchId) {
-  if (!ioInstance) return;
-  ioInstance.to(`match:${matchId}`).emit('match_reset', { matchId });
-}
-
-function broadcastWinProbability(matchId, payload) {
-  if (!ioInstance || !payload) return;
-  ioInstance.to(`match:${matchId}`).emit('win_probability', payload);
-}
-
-function broadcastFixtureUpdate(fixturePayload) {
-  if (!ioInstance || !fixturePayload) return;
-  ioInstance.emit('fixture_update', fixturePayload);
-}
-
-function broadcastFixturesSynced(summaryPayload) {
-  if (!ioInstance || !summaryPayload) return;
-  ioInstance.emit('fixtures_synced', summaryPayload);
-}
-
-async function closeWebSocketServer() {
-  if (ioInstance) {
-    await new Promise((resolve) => ioInstance.close(() => resolve()));
-    ioInstance = null;
-  }
-  adapterMode = 'in-memory';
-}
+const defaultHub = createWSHub();
 
 module.exports = {
-  initWebSocketServer,
-  getIO,
-  getWSStatus,
-  broadcastBall,
-  broadcastChat,
-  broadcastLeaderboard,
-  broadcastMatchStatus,
-  broadcastInningsSummary,
-  broadcastMatchReset,
-  broadcastWinProbability,
-  broadcastFixtureUpdate,
-  broadcastFixturesSynced,
-  closeWebSocketServer,
+  createWSHub,
+  initWebSocketServer: defaultHub.init,
+  getWSS: defaultHub.getWSS,
+  getWSStatus: defaultHub.getStatus,
+  broadcastBall: defaultHub.broadcastBall,
+  broadcastBallUpdate: defaultHub.broadcastBallUpdate,
+  broadcastChat: defaultHub.broadcastChat,
+  broadcastLeaderboard: defaultHub.broadcastLeaderboard,
+  broadcastMatchStatus: defaultHub.broadcastMatchStatus,
+  broadcastInningsSummary: defaultHub.broadcastInningsSummary,
+  broadcastMatchReset: defaultHub.broadcastMatchReset,
+  broadcastWinProbability: defaultHub.broadcastWinProbability,
+  broadcastFixtureUpdate: defaultHub.broadcastFixtureUpdate,
+  broadcastFixturesSynced: defaultHub.broadcastFixturesSynced,
+  closeWebSocketServer: defaultHub.close,
 };

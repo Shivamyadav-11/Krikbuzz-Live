@@ -4,7 +4,14 @@ const syncLogSchema = new mongoose.Schema(
   {
     jobType: {
       type: String,
-      enum: ['UPCOMING_SYNC', 'LIVE_SYNC', 'MANUAL_ADMIN_SYNC'],
+      enum: [
+        'UPCOMING_SYNC',
+        'LIVE_SYNC',
+        'MANUAL_ADMIN_SYNC',
+        'TEAM_SYNC',
+        'SQUAD_SYNC',
+        'PLAYER_SYNC',
+      ],
       required: true,
       index: true,
     },

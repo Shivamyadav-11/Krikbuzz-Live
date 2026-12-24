@@ -67,6 +67,16 @@ export const fixtureAPI = {
   get: (id) => api.get(`/api/fixtures/${id}`).then((r) => r.data),
 };
 
+export const teamsAPI = {
+  list: (params = {}) => api.get('/api/teams', { params }).then((r) => r.data),
+  get: (teamId, params = {}) => api.get(`/api/teams/${teamId}`, { params }).then((r) => r.data),
+};
+
+export const playersAPI = {
+  list: (params = {}) => api.get('/api/players', { params }).then((r) => r.data),
+  get: (playerId) => api.get(`/api/players/${encodeURIComponent(playerId)}`).then((r) => r.data),
+};
+
 export const adminAPI = {
   overview: () => api.get('/api/admin/overview').then((r) => r.data),
   users: () => api.get('/api/admin/users').then((r) => r.data),
@@ -79,6 +89,10 @@ export const adminAPI = {
     api.post('/api/admin/fixtures/sync', payload).then((r) => r.data),
   updateFixture: (id, payload) =>
     api.patch(`/api/admin/fixtures/${id}`, payload).then((r) => r.data),
+  teamSyncStatus: () => api.get('/api/admin/teams/sync-status').then((r) => r.data),
+  syncTeams: () => api.post('/api/admin/teams/sync').then((r) => r.data),
+  syncSquads: (payload) => api.post('/api/admin/squads/sync', payload).then((r) => r.data),
+  syncPlayers: (payload) => api.post('/api/admin/players/sync', payload).then((r) => r.data),
 };
 
 export default api;

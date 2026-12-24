@@ -3,6 +3,9 @@ import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
 import HomePage from './pages/HomePage';
 import FixturesPage from './pages/FixturesPage';
+import TeamsPage from './pages/TeamsPage';
+import TeamDetailPage from './pages/TeamDetailPage';
+import PlayerProfilePage from './pages/PlayerProfilePage';
 import LiveMatchPage from './pages/LiveMatchPage';
 import ScorecardPage from './pages/ScorecardPage';
 import PredictionsPage from './pages/PredictionsPage';
@@ -19,6 +22,9 @@ export default function App() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/fixtures" element={<FixturesPage />} />
+        <Route path="/teams" element={<TeamsPage />} />
+        <Route path="/teams/:teamId" element={<TeamDetailPage />} />
+        <Route path="/players/:playerId" element={<PlayerProfilePage />} />
         <Route path="/match/:id" element={<LiveMatchPage />} />
         <Route path="/match/:id/scorecard" element={<ScorecardPage />} />
         <Route path="/match/:id/predictions" element={<PredictionsPage />} />

@@ -64,6 +64,36 @@ const teamSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    league: {
+      type: String,
+      enum: ['IPL', 'T20I', 'TEST', 'WPL', 'SA20', 'BBL', 'OTHER'],
+      default: 'OTHER',
+      index: true,
+    },
+    supportedFormats: {
+      type: [String],
+      default: [],
+    },
+    memberStatus: {
+      type: String,
+      enum: ['FULL_MEMBER', 'ASSOCIATE', 'FRANCHISE', 'DOMESTIC', 'PLACEHOLDER'],
+      default: 'FULL_MEMBER',
+      index: true,
+    },
+    primaryColor: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    squadStatus: {
+      type: String,
+      enum: ['SYNCED', 'PARTIAL', 'UNAVAILABLE'],
+      default: 'UNAVAILABLE',
+    },
+    lastSquadSyncAt: {
+      type: Date,
+      default: null,
+    },
     source: {
       type: String,
       default: 'official-verified-2027',

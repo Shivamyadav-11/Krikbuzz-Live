@@ -16,6 +16,7 @@ import {
   Target,
   Trophy,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -33,6 +34,7 @@ export default function Navbar() {
   const navItems = [
     { to: '/', label: 'Home', icon: Home, end: true },
     { to: '/fixtures', label: 'Fixtures', icon: CalendarDays },
+    { to: '/teams', label: 'Teams', icon: Users },
     { to: `/match/${mid}`, label: 'Live', icon: Activity, end: true },
     { to: `/match/${mid}/scorecard`, label: 'Scorecard', icon: ClipboardList },
     { to: `/match/${mid}/predictions`, label: 'Predict', icon: Target },

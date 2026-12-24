@@ -10,6 +10,12 @@ const {
   adminGetSyncStatus,
   adminUpdateFixture,
 } = require('../controllers/fixtureController');
+const {
+  adminGetTeamPlayerSyncStatus,
+  adminSyncTeams,
+  adminSyncSquads,
+  adminSyncPlayers,
+} = require('../controllers/teamPlayerController');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
@@ -25,5 +31,11 @@ router.get('/fixtures', adminListFixtures);
 router.get('/fixtures/sync-status', adminGetSyncStatus);
 router.post('/fixtures/sync', adminTriggerSync);
 router.patch('/fixtures/:id', adminUpdateFixture);
+
+// Team, squad & player sync (ADMIN only)
+router.get('/teams/sync-status', adminGetTeamPlayerSyncStatus);
+router.post('/teams/sync', adminSyncTeams);
+router.post('/squads/sync', adminSyncSquads);
+router.post('/players/sync', adminSyncPlayers);
 
 module.exports = router;

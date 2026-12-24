@@ -14,6 +14,7 @@ import {
 import { adminAPI } from '../api/client';
 import { useMatch } from '../context/MatchContext';
 import FixtureAdminSection from '../components/FixtureAdminSection';
+import TeamPlayerAdminSection from '../components/TeamPlayerAdminSection';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { formatTimeWithSeconds } from '../utils/format';
 
@@ -204,6 +205,8 @@ export default function AdminDashboardPage() {
       </section>
 
       <FixtureAdminSection />
+
+      <TeamPlayerAdminSection />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="card overflow-hidden">

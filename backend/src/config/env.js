@@ -29,7 +29,7 @@ const env = {
   redisConnectTimeoutMs: Math.max(1000, Number(process.env.REDIS_CONNECT_TIMEOUT_MS) || 3000),
   redisMaxReconnectAttempts: Math.max(0, Number(process.env.REDIS_MAX_RECONNECT_ATTEMPTS ?? 3)),
   geminiApiKey: process.env.GEMINI_API_KEY || '',
-  geminiModel: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
+  geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
   geminiTimeoutMs: Math.max(1000, Number(process.env.GEMINI_TIMEOUT_MS) || 6000),
   geminiMaxRetries: Math.min(3, Math.max(0, Number(process.env.GEMINI_MAX_RETRIES ?? 1))),
   simulatorEnabled: process.env.SIMULATOR_ENABLED !== 'false',

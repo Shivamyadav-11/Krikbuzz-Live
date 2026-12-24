@@ -59,6 +59,7 @@ export function MatchProvider({ children }) {
   const socketRef = useRef(null);
   const seenSeqRef = useRef(new Set());
   const lastSeqRef = useRef(0);
+  const currentCycleRef = useRef(1);
   const seenChatIdsRef = useRef(new Set());
   const matchRef = useRef(null);
   const scorecardTimerRef = useRef(null);
@@ -123,11 +124,21 @@ export function MatchProvider({ children }) {
         lastSeqRef.current = incoming.seq;
       }
 
-      setBalls((prev) => {
-        const next = [...prev, incoming];
-        next.sort((a, b) => a.seq - b.seq);
-        return next.length > 500 ? next.slice(next.length - 500) : next;
-      });
+      const incomingCycle = Number(incoming.cycle || 1);
+      const cycleChanged = incomingCycle > currentCycleRef.current;
+      if (cycleChanged) {
+        currentCycleRef.current = incomingCycle;
+        setBalls([incoming]);
+        setScorecard(null);
+        setInningsSummaries([]);
+        setWinProbHistory([]);
+      } else {
+        setBalls((prev) => {
+          const next = [...prev, incoming];
+          next.sort((a, b) => a.seq - b.seq);
+          return next.length > 500 ? next.slice(next.length - 500) : next;
+        });
+      }
 
       setLastUpdatedAt(new Date().toISOString());
 
@@ -143,13 +154,16 @@ export function MatchProvider({ children }) {
           if (!prev || prev.matchId !== matchId) return prev;
           const updated = {
             ...prev,
-            score: incoming.totalRuns ?? prev.score,
-            wickets: incoming.totalWickets ?? prev.wickets,
+            cycle: incomingCycle,
+            score: incoming.totalRuns ?? (cycleChanged ? 0 : prev.score),
+            wickets: incoming.totalWickets ?? (cycleChanged ? 0 : prev.wickets),
+            target: cycleChanged ? null : prev.target,
             currentInnings: incoming.innings ?? prev.currentInnings,
             currentOver: incoming.over ?? prev.currentOver,
             currentBall: incoming.ball ?? prev.currentBall,
             metadata: {
               ...(prev.metadata || {}),
+              cycle: incomingCycle,
               oversDisplay: incoming.oversDisplay || incoming.overs || prev.metadata?.oversDisplay,
               runRate: incoming.runRate ?? prev.metadata?.runRate,
               lastCommentary: incoming.commentary || prev.metadata?.lastCommentary,
@@ -197,6 +211,8 @@ export function MatchProvider({ children }) {
 
         const loadedMatch = matchRes?.match || matchRes;
         setMatch(loadedMatch);
+        const matchCycle = Number(loadedMatch?.cycle || loadedMatch?.metadata?.cycle || 1);
+        currentCycleRef.current = matchCycle;
         if (loadedMatch) {
           writeOfflineCache(matchId, { match: loadedMatch, updatedAt: Date.now() });
         }
@@ -207,7 +223,9 @@ export function MatchProvider({ children }) {
           seenSeqRef.current.add(b.seq);
           if (b.seq > lastSeqRef.current) lastSeqRef.current = b.seq;
         }
-        setBalls(loadedBalls);
+        // Display only current-cycle balls on scoreboard while tracking global lastSeqRef for replay
+        const currentCycleBalls = loadedBalls.filter((b) => Number(b.cycle || 1) === matchCycle);
+        setBalls(currentCycleBalls);
 
         if (scRes) {
           setScorecard(scRes);

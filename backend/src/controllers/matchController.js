@@ -53,17 +53,18 @@ async function getMatchBalls(req, res, next) {
       throw new AppError(400, 'since query parameter must be a non-negative number');
     }
 
+    // Replay across ALL cycles with NO hard cap
     const balls = await Ball.find({
       matchId,
       seq: { $gt: since },
     })
       .sort({ seq: 1 })
-      .limit(500)
       .lean();
 
     return res.status(200).json({
       balls: balls.map((b) => ({
         type: 'ball',
+        cycle: b.cycle || 1,
         seq: b.seq,
         matchId: b.matchId,
         innings: b.innings,
@@ -98,7 +99,10 @@ async function getScorecard(req, res, next) {
     if (!match) {
       throw new AppError(404, `Match "${matchId}" not found`);
     }
-    const balls = await Ball.find({ matchId }).sort({ seq: 1 }).lean();
+    const currentCycle = match.cycle || match.metadata?.cycle || 1;
+    const balls = await Ball.find(Ball.buildCycleFilter(matchId, currentCycle))
+      .sort({ seq: 1 })
+      .lean();
     const scorecard = computeMatchScorecard(match, balls);
     scorecard.match = sanitizeMatch(scorecard.match);
     return res.status(200).json(scorecard);
@@ -200,7 +204,10 @@ async function getWinProbability(req, res, next) {
     // Avoid redundant recalculation if stored snapshot already matches latest seq
     let current = latestSnap;
     if (!current || current.seq < lastSeq) {
-      const balls = await Ball.find({ matchId }).sort({ seq: 1 }).lean();
+      const currentCycle = match.cycle || match.metadata?.cycle || 1;
+      const balls = await Ball.find(Ball.buildCycleFilter(matchId, currentCycle))
+        .sort({ seq: 1 })
+        .lean();
       current = calculateWinProbability(match, balls);
       const saved = await saveWinProbabilitySnapshot(current);
       if (saved) {

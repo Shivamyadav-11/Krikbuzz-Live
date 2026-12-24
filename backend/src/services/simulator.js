@@ -179,15 +179,16 @@ class MatchSimulator {
   }
 
   async archiveAndRollDemo(match) {
-    const archiveId = `demo-archive-${Date.now()}`;
     const lastBall = await Ball.findOne({ matchId: 'demo' }).sort({ seq: -1 }).lean();
     const lastSeq = Math.max(match.metadata?.lastSeq || 0, lastBall?.seq || 0);
+    const nextCycle = (match.cycle || match.metadata?.cycle || 1) + 1;
 
-    await Ball.updateMany({ matchId: 'demo' }, { $set: { matchId: archiveId } });
+    // Keep ALL balls under matchId "demo" so seq replay works across cycles; increment cycle instead!
     await Match.updateOne(
       { matchId: 'demo' },
       {
         $set: {
+          cycle: nextCycle,
           status: 'LIVE',
           currentInnings: 1,
           currentOver: 1,
@@ -203,7 +204,7 @@ class MatchSimulator {
           'metadata.runRate': 0,
           'metadata.result': null,
           'metadata.lastSeq': lastSeq,
-          'metadata.cycle': (match.metadata?.cycle || 1) + 1,
+          'metadata.cycle': nextCycle,
           'metadata.lastCommentary': 'New demo match underway!',
         },
       }
@@ -211,9 +212,9 @@ class MatchSimulator {
     await Prediction.deleteMany({ matchId: 'demo', status: 'PENDING' });
     await WinProbability.deleteMany({ matchId: 'demo' });
     if (this.hooks.onMatchReset) {
-      this.hooks.onMatchReset('demo');
+      this.hooks.onMatchReset('demo', nextCycle);
     }
-    console.log(`[SIM] Demo match completed and rolled into new cycle (archived as ${archiveId})`);
+    console.log(`[SIM] Demo match completed and rolled into cycle ${nextCycle} (lastSeq=${lastSeq})`);
   }
 
   async simulateBall(matchId = 'demo', forcedOutcome = null) {
@@ -246,10 +247,12 @@ class MatchSimulator {
         }
       }
 
-      const existingBalls = await Ball.find({ matchId })
+      const currentCycle = match.cycle || match.metadata?.cycle || 1;
+      const existingBalls = await Ball.find(Ball.buildCycleFilter(matchId, currentCycle))
         .sort({ seq: 1 })
         .select({
           seq: 1,
+          cycle: 1,
           innings: 1,
           over: 1,
           ball: 1,
@@ -290,6 +293,7 @@ class MatchSimulator {
       }
 
       const { ball, meta } = buildDeliveryFromOutcome(context, forcedOutcome);
+      ball.cycle = currentCycle;
 
       // Persist ball FIRST before broadcasting (strict reliability rule)
       const savedDoc = await Ball.create(ball);
@@ -336,6 +340,7 @@ class MatchSimulator {
 
       const eventPayload = {
         type: 'ball',
+        cycle: savedBall.cycle || currentCycle,
         seq: savedBall.seq,
         matchId: savedBall.matchId,
         innings: savedBall.innings,

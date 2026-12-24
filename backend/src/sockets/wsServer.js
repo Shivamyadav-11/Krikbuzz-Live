@@ -5,7 +5,8 @@ const Ball = require('../models/Ball');
 const { getRedisClient, createRedisDuplicate } = require('../config/redis');
 
 const MATCH_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
-const MAX_REPLAY_BATCH = 500;
+const DEFAULT_REPLAY_BATCH_SIZE = 200;
+const MAX_SYNC_BUFFER = 10000;
 const DEFAULT_PING_INTERVAL_MS = 25000;
 const DEFAULT_MAX_BUFFERED_BYTES = 1024 * 1024; // 1 MB slow-consumer threshold
 const REDIS_WS_CHANNEL = 'krikbuzz:ws:events';
@@ -19,6 +20,7 @@ function sanitizeMatchId(raw) {
 function serializeBall(b) {
   return {
     type: 'ball',
+    cycle: b.cycle || 1,
     seq: b.seq,
     matchId: b.matchId,
     innings: b.innings,
@@ -67,6 +69,7 @@ function sendFrame(ws, serializedJson, maxBufferedBytes) {
 function createWSHub({
   pingIntervalMs = DEFAULT_PING_INTERVAL_MS,
   maxBufferedBytes = DEFAULT_MAX_BUFFERED_BYTES,
+  replayBatchSize = DEFAULT_REPLAY_BATCH_SIZE,
   instanceId = crypto.randomBytes(6).toString('hex'),
   channel = REDIS_WS_CHANNEL,
 } = {}) {
@@ -106,12 +109,29 @@ function createWSHub({
     allClients.delete(ws);
   }
 
-  function deliverLocal(matchId, serializedJson) {
+  function deliverToClient(client, serializedJson, seqHint = null) {
+    if (client._syncing) {
+      if (client._buffer.length >= MAX_SYNC_BUFFER) {
+        removeClient(client);
+        try {
+          client.terminate();
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+      client._buffer.push({ serialized: serializedJson, seq: seqHint });
+      return;
+    }
+    if (!sendFrame(client, serializedJson, maxBufferedBytes) && client.readyState !== WebSocket.OPEN) {
+      removeClient(client);
+    }
+  }
+
+  function deliverLocal(matchId, serializedJson, seqHint = null) {
     if (matchId === null) {
       for (const client of allClients) {
-        if (!sendFrame(client, serializedJson, maxBufferedBytes) && client.readyState !== WebSocket.OPEN) {
-          removeClient(client);
-        }
+        deliverToClient(client, serializedJson, seqHint);
       }
       return;
     }
@@ -119,9 +139,7 @@ function createWSHub({
     const set = rooms.get(matchId);
     if (!set || set.size === 0) return;
     for (const client of set) {
-      if (!sendFrame(client, serializedJson, maxBufferedBytes) && client.readyState !== WebSocket.OPEN) {
-        removeClient(client);
-      }
+      deliverToClient(client, serializedJson, seqHint);
     }
   }
 
@@ -135,37 +153,80 @@ function createWSHub({
       frame.matchId = matchId;
     }
 
-    // Serialize ONCE, then fan out to all matching sockets
+    const seqHint = type === 'ball' && Number.isFinite(Number(frame.seq)) ? Number(frame.seq) : null;
+
+    // Serialize ONCE, then fan out to all matching sockets (syncing clients buffer live events)
     const serialized = JSON.stringify(frame);
-    deliverLocal(matchId, serialized);
+    deliverLocal(matchId, serialized, seqHint);
 
     // Publish to other backend instances via direct Redis pub/sub
     if (adapterMode === 'redis' && pubClient && pubClient.isReady) {
-      const envelope = JSON.stringify({ origin: instanceId, matchId, payload: serialized });
+      const envelope = JSON.stringify({
+        origin: instanceId,
+        matchId,
+        seq: seqHint,
+        payload: serialized,
+      });
       pubClient.publish(channel, envelope).catch((err) => {
         console.warn(`[WS] Redis publish error (${err.message})`);
       });
     }
   }
 
+  /**
+   * Gap-free, duplicate-free reconnect replay:
+   * 1. Enter "syncing" state (live events are buffered on ws._buffer).
+   * 2. Paginate ALL balls with seq > since in ascending order across all cycles (NO hard cap).
+   * 3. Flush buffered live events, skipping any ball whose seq <= lastSentSeq.
+   * 4. Transition to live state.
+   */
   async function replayMissedBalls(ws, matchId, sinceSeq) {
     const safeSince = Number.isFinite(Number(sinceSeq)) ? Math.max(0, Number(sinceSeq)) : 0;
-    try {
-      const missed = await Ball.find({
-        matchId,
-        seq: { $gt: safeSince },
-      })
-        .sort({ seq: 1 })
-        .limit(MAX_REPLAY_BATCH)
-        .lean();
+    ws._syncing = true;
+    ws._buffer = [];
+    let cursor = safeSince;
+    let lastSentSeq = safeSince;
 
-      for (const ballDoc of missed) {
-        if (ws.readyState !== WebSocket.OPEN) break;
-        const json = JSON.stringify({ ...serializeBall(ballDoc), replayed: true });
-        sendFrame(ws, json, maxBufferedBytes);
+    try {
+      while (ws.readyState === WebSocket.OPEN) {
+        const batch = await Ball.find({
+          matchId,
+          seq: { $gt: cursor },
+        })
+          .sort({ seq: 1 })
+          .limit(replayBatchSize)
+          .lean();
+
+        if (batch.length === 0) break;
+
+        for (const ballDoc of batch) {
+          if (ws.readyState !== WebSocket.OPEN) break;
+          if (ballDoc.seq <= lastSentSeq) continue;
+          const json = JSON.stringify({ ...serializeBall(ballDoc), replayed: true });
+          if (!sendFrame(ws, json, maxBufferedBytes)) {
+            if (ws.readyState !== WebSocket.OPEN) return;
+          }
+          lastSentSeq = ballDoc.seq;
+          cursor = ballDoc.seq;
+        }
+
+        if (batch.length < replayBatchSize) break;
+      }
+
+      // Flush buffered live events (loop in case buffer receives items while draining)
+      while (ws._buffer.length > 0 && ws.readyState === WebSocket.OPEN) {
+        const item = ws._buffer.shift();
+        if (item.seq !== null) {
+          if (item.seq <= lastSentSeq) continue;
+          lastSentSeq = item.seq;
+        }
+        sendFrame(ws, item.serialized, maxBufferedBytes);
       }
     } catch (err) {
       console.error(`[WS] Replay failed for ${matchId} since=${safeSince}:`, err.message);
+    } finally {
+      ws._buffer = [];
+      ws._syncing = false;
     }
   }
 
@@ -191,7 +252,7 @@ function createWSHub({
           if (!parsed || parsed.origin === instanceId || typeof parsed.payload !== 'string') {
             return;
           }
-          deliverLocal(parsed.matchId ?? null, parsed.payload);
+          deliverLocal(parsed.matchId ?? null, parsed.payload, parsed.seq ?? null);
         } catch {
           // Ignore malformed pub/sub messages
         }
@@ -340,7 +401,8 @@ function createWSHub({
     },
     broadcastInningsSummary: (matchId, summary) =>
       emitEvent(matchId, 'innings_summary', summary),
-    broadcastMatchReset: (matchId) => emitEvent(matchId, 'match_reset', { matchId }),
+    broadcastMatchReset: (matchId, cycle = null) =>
+      emitEvent(matchId, 'match_reset', cycle ? { matchId, cycle } : { matchId }),
     broadcastWinProbability: (matchId, payload) => {
       if (!payload) return;
       emitEvent(matchId, 'win_probability', payload);

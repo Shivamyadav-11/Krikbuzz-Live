@@ -56,8 +56,13 @@ async function submitPrediction({ userId, matchId, innings, over, bucket }) {
     throw new AppError(409, `Innings ${innNum} has already ended; predictions are locked`);
   }
 
-  // Lock prediction if any delivery from that innings/over has already been bowled
-  const startedBall = await Ball.exists({ matchId, innings: innNum, over: overNum });
+  // Lock prediction if any delivery from that innings/over has already been bowled in the CURRENT cycle
+  const currentCycle = match.cycle || match.metadata?.cycle || 1;
+  const startedBall = await Ball.exists({
+    ...Ball.buildCycleFilter(matchId, currentCycle),
+    innings: innNum,
+    over: overNum,
+  });
   if (startedBall) {
     throw new AppError(
       409,
@@ -103,7 +108,13 @@ async function scoreOverPredictions(matchId, innings, over) {
     return { scoredCount: 0, actualRuns: null, leaderboard: null };
   }
 
-  const overBalls = await Ball.find({ matchId, innings, over }).lean();
+  const match = await Match.findOne({ matchId }).select({ cycle: 1, metadata: 1 }).lean();
+  const currentCycle = match?.cycle || match?.metadata?.cycle || 1;
+  const overBalls = await Ball.find({
+    ...Ball.buildCycleFilter(matchId, currentCycle),
+    innings,
+    over,
+  }).lean();
   const actualRuns = overBalls.reduce((sum, b) => sum + getTotalBallRuns(b), 0);
   const now = new Date();
   let scoredCount = 0;

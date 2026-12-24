@@ -691,7 +691,10 @@ async function answerMatchQuestion(matchId, question) {
     };
   }
 
-  const balls = await Ball.find({ matchId }).sort({ seq: 1 }).lean();
+  const currentCycle = match.cycle || match.metadata?.cycle || 1;
+  const balls = await Ball.find(Ball.buildCycleFilter(matchId, currentCycle))
+    .sort({ seq: 1 })
+    .lean();
   const context = buildStructuredMatchContext(match, balls);
 
   if (env.geminiApiKey) {
@@ -820,7 +823,10 @@ async function generateAndStoreInningsSummary(match, inningsNumber) {
   const existingSummary = (match.inningsSummaries || []).find((s) => s.innings === inningsNumber);
   if (existingSummary) return existingSummary;
 
-  const balls = await Ball.find({ matchId: match.matchId }).sort({ seq: 1 }).lean();
+  const currentCycle = match.cycle || match.metadata?.cycle || 1;
+  const balls = await Ball.find(Ball.buildCycleFilter(match.matchId, currentCycle))
+    .sort({ seq: 1 })
+    .lean();
   const scorecard = computeMatchScorecard(match, balls);
   const inn = scorecard.innings.find((i) => i.innings === inningsNumber);
   if (!inn) return null;

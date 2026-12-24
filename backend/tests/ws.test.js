@@ -178,3 +178,67 @@ test('Heartbeat ping/pong drops dead sockets', async () => {
   await hub.close();
   await new Promise((r) => tempServer.close(r));
 });
+
+test('Disconnect, simulate 30 balls while live balls keep arriving during paginated replay, reconnect with zero gaps or duplicates', async () => {
+  // Use a tiny batch size (5) to prove multi-batch pagination with zero hard cap
+  const hub = createWSHub({ replayBatchSize: 5 });
+  const tempServer = http.createServer();
+  await hub.init(tempServer);
+  await new Promise((r) => tempServer.listen(0, r));
+  const tempPort = tempServer.address().port;
+
+  // Replace simulator broadcast hook temporarily to emit to this paginated hub
+  simulator.registerHooks({
+    onBall: (ballEvent) => hub.broadcastBall(ballEvent.matchId, ballEvent),
+  });
+
+  // Step 1: Connect and record current last seq (from prior tests: seq 4)
+  const initialLast = await Ball.findOne({ matchId: 'demo' }).sort({ seq: -1 }).lean();
+  const disconnectAtSeq = initialLast?.seq || 0;
+
+  // Step 2: Client disconnects; simulate 30 missed balls offline
+  for (let i = 0; i < 30; i += 1) {
+    await simulator.simulateBall('demo', { kind: 'runs', runs: i % 5 === 0 ? 4 : 1 });
+  }
+
+  // Step 3: Reconnect with since=disconnectAtSeq WHILE 5 more live balls keep arriving!
+  const receivedSeqs = [];
+  const ws = new WebSocket(`ws://127.0.0.1:${tempPort}/ws?matchId=demo&since=${disconnectAtSeq}`);
+  ws.on('message', (raw) => {
+    const msg = JSON.parse(String(raw));
+    if (msg.type === 'ball') {
+      receivedSeqs.push(msg.seq);
+    }
+  });
+
+  const liveDuringReplayPromise = (async () => {
+    for (let j = 0; j < 5; j += 1) {
+      await simulator.simulateBall('demo', { kind: 'dot' });
+    }
+  })();
+
+  await liveDuringReplayPromise;
+  const expectedTotal = 35;
+  await new Promise((resolve, reject) => {
+    const deadline = Date.now() + 5000;
+    const poll = setInterval(() => {
+      if (receivedSeqs.length >= expectedTotal) {
+        clearInterval(poll);
+        resolve();
+      } else if (Date.now() > deadline) {
+        clearInterval(poll);
+        reject(new Error(`Expected ${expectedTotal} balls, received ${receivedSeqs.length}`));
+      }
+    }, 20);
+  });
+
+  // Assert exact length, zero gaps, zero duplicates, strictly increasing seq!
+  assert.equal(receivedSeqs.length, expectedTotal);
+  const expectedSeqs = Array.from({ length: expectedTotal }, (_, i) => disconnectAtSeq + 1 + i);
+  assert.deepEqual(receivedSeqs, expectedSeqs);
+  assert.equal(new Set(receivedSeqs).size, expectedTotal);
+
+  ws.close();
+  await hub.close();
+  await new Promise((r) => tempServer.close(r));
+});

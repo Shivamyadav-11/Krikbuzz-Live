@@ -6,6 +6,12 @@ const ballSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    cycle: {
+      type: Number,
+      required: true,
+      default: 1,
+      min: 1,
+    },
     seq: {
       type: Number,
       required: true,
@@ -102,7 +108,22 @@ const ballSchema = new mongoose.Schema(
 );
 
 ballSchema.index({ matchId: 1, seq: 1 }, { unique: true });
+ballSchema.index({ matchId: 1, cycle: 1, seq: 1 });
 ballSchema.index({ matchId: 1, innings: 1, over: 1 });
 ballSchema.index({ matchId: 1, innings: 1, seq: 1 });
 
-module.exports = mongoose.model('Ball', ballSchema);
+function buildCycleFilter(matchId, cycle = 1) {
+  const safeCycle = Math.max(1, Number(cycle) || 1);
+  if (safeCycle === 1) {
+    return {
+      matchId,
+      $or: [{ cycle: 1 }, { cycle: { $exists: false } }],
+    };
+  }
+  return { matchId, cycle: safeCycle };
+}
+
+const Ball = mongoose.model('Ball', ballSchema);
+Ball.buildCycleFilter = buildCycleFilter;
+
+module.exports = Ball;

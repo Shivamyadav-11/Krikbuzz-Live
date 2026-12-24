@@ -56,8 +56,8 @@ async function startServer() {
     onMatchStatus: (matchObj) => {
       broadcastMatchStatus(matchObj);
     },
-    onMatchReset: (matchId) => {
-      broadcastMatchReset(matchId);
+    onMatchReset: (matchId, cycle) => {
+      broadcastMatchReset(matchId, cycle);
     },
     onWinProbability: (winProb) => {
       broadcastWinProbability(winProb.matchId, winProb);

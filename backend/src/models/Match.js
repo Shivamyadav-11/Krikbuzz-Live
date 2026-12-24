@@ -24,6 +24,11 @@ const matchSchema = new mongoose.Schema(
       trim: true,
       index: true,
     },
+    cycle: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
     title: {
       type: String,
       required: true,

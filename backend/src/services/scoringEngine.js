@@ -92,8 +92,80 @@ function buildDeterministicCommentary(ball, context = {}) {
   return `${prefix}, solid delivery and no run scored — dot ball builds pressure.`;
 }
 
+function isBowlerWicket(wicketType) {
+  if (!wicketType || typeof wicketType !== 'string') return true;
+  return !/\b(run[\s-]*out|mankad|retired|obstruct|timed[\s-]*out|hit\s+the\s+ball\s+twice)\b/i.test(
+    wicketType
+  );
+}
+
+function isRunOut(wicketType) {
+  if (!wicketType || typeof wicketType !== 'string') return false;
+  return /\b(run[\s-]*out|mankad)\b/i.test(wicketType);
+}
+
+function getMaxOversPerBowler(maxOvers = 20) {
+  const safe = Number(maxOvers) || 20;
+  if (safe <= 20) return 4;
+  if (safe <= 50) return 10;
+  return Infinity;
+}
+
+/**
+ * Selects the bowler for the current delivery obeying cricket rotation rules:
+ * - Same bowler continues within an unfinished over.
+ * - Never bowls consecutive overs when another eligible bowler exists.
+ * - Respects format bowler cap (4 overs in T20, 10 overs in ODI).
+ */
+function selectNextBowler(bowlingXI, sortedInningsBalls, completedOvers, legalInCurrentOver, maxOvers = 20) {
+  if (!Array.isArray(bowlingXI) || bowlingXI.length === 0) return 'Bowler 1';
+
+  const currentOverNumber = completedOvers + 1;
+  if (legalInCurrentOver > 0 || sortedInningsBalls.some((b) => b.over === currentOverNumber)) {
+    const curBall = sortedInningsBalls.find((b) => b.over === currentOverNumber);
+    if (curBall?.bowler) return curBall.bowler;
+  }
+
+  const legalByBowler = new Map();
+  let prevOverBowler = null;
+  for (const b of sortedInningsBalls) {
+    const ext = normalizeExtras(b.extras);
+    const isLegal = b.isLegal !== undefined ? Boolean(b.isLegal) : ext.wides === 0 && ext.noBalls === 0;
+    if (isLegal && b.bowler) {
+      legalByBowler.set(b.bowler, (legalByBowler.get(b.bowler) || 0) + 1);
+    }
+    if (b.over === completedOvers && b.bowler) {
+      prevOverBowler = b.bowler;
+    }
+  }
+
+  const maxLegalPerBowler = getMaxOversPerBowler(maxOvers) * 6;
+  const startIdx = completedOvers % bowlingXI.length;
+
+  // Prefer rotating bowler who didn't bowl previous over and hasn't hit the over cap
+  for (let offset = 0; offset < bowlingXI.length; offset += 1) {
+    const candidate = bowlingXI[(startIdx + offset) % bowlingXI.length];
+    const bowledLegal = legalByBowler.get(candidate) || 0;
+    if (candidate !== prevOverBowler && bowledLegal < maxLegalPerBowler) {
+      return candidate;
+    }
+  }
+
+  // Fallback: any bowler under the over cap
+  for (let offset = 0; offset < bowlingXI.length; offset += 1) {
+    const candidate = bowlingXI[(startIdx + offset) % bowlingXI.length];
+    if ((legalByBowler.get(candidate) || 0) < maxLegalPerBowler) {
+      return candidate;
+    }
+  }
+
+  // Last resort (e.g., fewer bowlers configured than required for full innings)
+  return bowlingXI[startIdx] || bowlingXI[0];
+}
+
 function replayInningsState(match, innings, inningsBalls) {
   const { battingTeam, bowlingTeam, battingXI, bowlingXI } = getTeamsForInnings(match, innings);
+  const maxOvers = Number(match.metadata?.maxOvers) || 20;
   const sorted = [...inningsBalls].sort((a, b) => a.seq - b.seq);
 
   let legalBalls = 0;
@@ -109,28 +181,33 @@ function replayInningsState(match, innings, inningsBalls) {
     const isLegal = b.isLegal !== undefined ? Boolean(b.isLegal) : extras.wides === 0 && extras.noBalls === 0;
     totalRuns += getTotalBallRuns(b);
 
+    // Rotate strike for odd runs off bat or byes/leg-byes (not wide single penalties)
+    const runsThatRotate =
+      extras.wides > 0 ? Math.max(0, extras.wides - 1) : batRuns + extras.byes + extras.legByes;
+
     if (b.wickets > 0) {
+      // On run-outs with odd completed runs, batters crossed ends before dismissal
+      if (isRunOut(b.wicketType) && runsThatRotate % 2 === 1) {
+        [striker, nonStriker] = [nonStriker, striker];
+      }
       totalWickets += Number(b.wickets);
       const dismissed = b.dismissedPlayer || b.batsman || striker;
-      const replacement = battingXI[nextBatterIdx] || `Batter ${nextBatterIdx + 1}`;
-      nextBatterIdx += 1;
+      const replacement =
+        totalWickets < 10 ? battingXI[nextBatterIdx] || `Batter ${nextBatterIdx + 1}` : null;
+      if (replacement) nextBatterIdx += 1;
+
       if (dismissed === nonStriker) {
         nonStriker = replacement;
       } else {
         striker = replacement;
       }
-    }
-
-    // Rotate strike for odd runs off bat or byes/leg-byes (not wide single penalties)
-    const runsThatRotate =
-      extras.wides > 0 ? Math.max(0, extras.wides - 1) : batRuns + extras.byes + extras.legByes;
-    if (b.wickets === 0 && runsThatRotate % 2 === 1) {
+    } else if (runsThatRotate % 2 === 1) {
       [striker, nonStriker] = [nonStriker, striker];
     }
 
     if (isLegal) {
       legalBalls += 1;
-      if (legalBalls % 6 === 0) {
+      if (legalBalls % 6 === 0 && totalWickets < 10) {
         // End of over swap
         [striker, nonStriker] = [nonStriker, striker];
       }
@@ -140,7 +217,7 @@ function replayInningsState(match, innings, inningsBalls) {
   const completedOvers = Math.floor(legalBalls / 6);
   const legalInCurrentOver = legalBalls % 6;
   const currentOver = completedOvers + 1;
-  const bowler = bowlingXI[completedOvers % bowlingXI.length] || 'Bowler 1';
+  const bowler = selectNextBowler(bowlingXI, sorted, completedOvers, legalInCurrentOver, maxOvers);
 
   return {
     innings,
@@ -256,15 +333,15 @@ function buildDeliveryFromOutcome(context, outcomeInput = null, randomFn = Math.
       runs = Number(outcome.runs || 0);
       break;
     case 'bye':
-      extras.byes = Number(outcome.runs || 1);
+      extras.byes = Number(outcome.runs ?? outcome.extraRuns ?? 1);
       break;
     case 'legbye':
-      extras.legByes = Number(outcome.runs || 1);
+      extras.legByes = Number(outcome.runs ?? outcome.extraRuns ?? 1);
       break;
     case 'wicket':
       wickets = 1;
       wicketType = outcome.wicketType || WICKET_TYPES[Math.floor(randomFn() * WICKET_TYPES.length)];
-      dismissedPlayer = context.striker;
+      dismissedPlayer = outcome.dismissedPlayer || context.striker;
       runs = Number(outcome.runs || 0);
       break;
     default:
@@ -412,8 +489,12 @@ function buildInningsScorecard(match, innings, inningsBalls, target = null) {
       const outName = b.dismissedPlayer || b.batsman;
       const outBatter = ensureBatter(outName);
       outBatter.isOut = true;
-      outBatter.status = b.wicketType ? `${b.wicketType} b ${b.bowler}` : `b ${b.bowler}`;
-      bowler.wickets += 1;
+      if (isBowlerWicket(b.wicketType)) {
+        outBatter.status = b.wicketType ? `${b.wicketType} b ${b.bowler}` : `b ${b.bowler}`;
+        bowler.wickets += 1;
+      } else {
+        outBatter.status = b.wicketType || 'run out';
+      }
       fallOfWickets.push({
         wicketNumber: totalWickets,
         score: totalRuns,
@@ -532,6 +613,10 @@ module.exports = {
   normalizeExtras,
   getTotalBallRuns,
   getTeamsForInnings,
+  isBowlerWicket,
+  isRunOut,
+  getMaxOversPerBowler,
+  selectNextBowler,
   buildDeterministicCommentary,
   replayInningsState,
   deriveNextDeliveryContext,

@@ -1,0 +1,98 @@
+services:
+  mongo:
+    image: mongo:7
+    container_name: krikbuzz-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: krikbuzz-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api-1:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: krikbuzz-api-1
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "5001:5000"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 5000
+      INSTANCE_ID: api-1
+      MONGODB_URI: mongodb://mongo:27017/krikbuzz_live
+      REDIS_URL: redis://redis:6379
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      JWT_SECRET: ${JWT_SECRET:-krikbuzz_compose_dev_secret_change_me_in_prod}
+      SIMULATOR_ENABLED: "true"
+      SIMULATOR_INTERVAL_MS: ${SIMULATOR_INTERVAL_MS:-3000}
+      LEADER_LOCK_TTL_MS: ${LEADER_LOCK_TTL_MS:-10000}
+      LEADER_RENEW_INTERVAL_MS: ${LEADER_RENEW_INTERVAL_MS:-3000}
+      LEADER_RETRY_INTERVAL_MS: ${LEADER_RETRY_INTERVAL_MS:-2000}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.1-8b-instant}
+      FIXTURE_SYNC_ENABLED: ${FIXTURE_SYNC_ENABLED:-false}
+
+  api-2:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: krikbuzz-api-2
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "5002:5000"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 5000
+      INSTANCE_ID: api-2
+      MONGODB_URI: mongodb://mongo:27017/krikbuzz_live
+      REDIS_URL: redis://redis:6379
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      JWT_SECRET: ${JWT_SECRET:-krikbuzz_compose_dev_secret_change_me_in_prod}
+      SIMULATOR_ENABLED: "true"
+      SIMULATOR_INTERVAL_MS: ${SIMULATOR_INTERVAL_MS:-3000}
+      LEADER_LOCK_TTL_MS: ${LEADER_LOCK_TTL_MS:-10000}
+      LEADER_RENEW_INTERVAL_MS: ${LEADER_RENEW_INTERVAL_MS:-3000}
+      LEADER_RETRY_INTERVAL_MS: ${LEADER_RETRY_INTERVAL_MS:-2000}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.1-8b-instant}
+      FIXTURE_SYNC_ENABLED: ${FIXTURE_SYNC_ENABLED:-false}
+
+volumes:
+  mongo_data:
+  redis_data:

@@ -60,6 +60,10 @@ const env = {
   fixtureSyncIntervalMs: Math.max(60000, Number(process.env.FIXTURE_SYNC_INTERVAL_MS) || 6 * 60 * 60 * 1000),
   liveSyncIntervalMs: Math.max(15000, Number(process.env.LIVE_SYNC_INTERVAL_MS) || 60000),
   fixtureDisplayTimezone: process.env.FIXTURE_DISPLAY_TIMEZONE || 'Asia/Kolkata',
+  instanceId: process.env.INSTANCE_ID || `krikbuzz-${process.pid}`,
+  leaderLockTtlMs: Math.max(2000, Number(process.env.LEADER_LOCK_TTL_MS) || 10000),
+  leaderRenewIntervalMs: Math.max(500, Number(process.env.LEADER_RENEW_INTERVAL_MS) || 3000),
+  leaderRetryIntervalMs: Math.max(500, Number(process.env.LEADER_RETRY_INTERVAL_MS) || 2000),
 };
 
 module.exports = env;

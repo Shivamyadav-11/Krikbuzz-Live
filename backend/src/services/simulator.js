@@ -342,8 +342,20 @@ class MatchSimulator {
         }
       );
 
-      // Persist ball FIRST before broadcasting (strict reliability rule)
-      const savedDoc = await Ball.create(ball);
+      // Persist ball FIRST before broadcasting (strict reliability rule).
+      // Unique index on (matchId, seq) also guards against split-brain duplicate seqs.
+      let savedDoc;
+      try {
+        savedDoc = await Ball.create(ball);
+      } catch (err) {
+        if (err && err.code === 11000) {
+          console.warn(
+            `[SIM] Duplicate seq ${ball.seq} skipped for match "${matchId}" (produced by another leader)`
+          );
+          return null;
+        }
+        throw err;
+      }
       const savedBall = savedDoc.toObject();
 
       const nextStatus = meta.matchEnded

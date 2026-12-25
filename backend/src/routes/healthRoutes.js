@@ -2,6 +2,7 @@ const express = require('express');
 const { getAIStatus } = require('../services/aiService');
 const { getRedisStatus } = require('../config/redis');
 const { getWSStatus } = require('../sockets/wsServer');
+const { getDefaultLeaderStatus } = require('../services/leaderElection');
 
 const router = express.Router();
 
@@ -18,6 +19,7 @@ router.get('/health/details', (_req, res) => {
     memoryMB: Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1)),
     redis: getRedisStatus(),
     ws: getWSStatus(),
+    leader: getDefaultLeaderStatus(),
     ai: getAIStatus(),
   });
 });

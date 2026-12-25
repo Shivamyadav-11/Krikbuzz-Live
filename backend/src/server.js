@@ -26,6 +26,10 @@ const {
   generateWinProbabilityInsight,
   generateAndStoreInningsSummary,
 } = require('./services/aiService');
+const {
+  createLeaderElector,
+  setDefaultLeaderElector,
+} = require('./services/leaderElection');
 
 async function startServer() {
   await connectDB();
@@ -91,8 +95,25 @@ async function startServer() {
     },
   });
 
-  await simulator.init();
-  await rescorePendingPredictions();
+  const leaderElector = createLeaderElector({
+    instanceId: env.instanceId,
+    ttlMs: env.leaderLockTtlMs,
+    renewIntervalMs: env.leaderRenewIntervalMs,
+    retryIntervalMs: env.leaderRetryIntervalMs,
+    onBecomeLeader: async () => {
+      await simulator.init();
+      await rescorePendingPredictions();
+      fixtureSyncService.startScheduler();
+    },
+    onLoseLeadership: () => {
+      fixtureSyncService.stopScheduler();
+      commentaryBatcher.stop();
+      simulator.stopAll();
+    },
+  });
+  setDefaultLeaderElector(leaderElector);
+
+  await simulator.ensureDefaultMatches();
 
   fixtureSyncService.registerHooks({
     onFixtureUpdate: (fixtureObj) => {
@@ -102,15 +123,21 @@ async function startServer() {
       broadcastFixturesSynced(summaryObj);
     },
   });
-  fixtureSyncService.startScheduler();
+
+  // Start leader election: only ONE instance runs demo simulator, AI commentary & over scoring.
+  // All instances still accept HTTP & WebSocket traffic and fan out events via Redis pub/sub.
+  await leaderElector.start();
 
   httpServer.listen(env.port, () => {
-    console.log(`[SERVER] Krikbuzz Live API listening on http://localhost:${env.port}`);
-    console.log(`[SERVER] Socket.IO endpoint ready at ws://localhost:${env.port}/ws`);
+    console.log(
+      `[SERVER] Krikbuzz Live API (${env.instanceId}) listening on http://localhost:${env.port}`
+    );
+    console.log(`[SERVER] WebSocket endpoint ready at ws://localhost:${env.port}/ws`);
   });
 
   const shutdown = async (signal) => {
     console.log(`[SERVER] ${signal} received, shutting down gracefully...`);
+    await leaderElector.stop();
     fixtureSyncService.stopScheduler();
     commentaryBatcher.stop();
     simulator.stopAll();

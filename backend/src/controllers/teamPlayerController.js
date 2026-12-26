@@ -2,9 +2,21 @@ const Team = require('../models/Team');
 const Player = require('../models/Player');
 const { AppError } = require('../middleware/errorHandler');
 const teamPlayerSyncService = require('../services/teamPlayerSyncService');
+const { IPL_2027_META, getIpl2027TeamList } = require('../services/providers/ipl2027Catalog');
 
 function escapeRegex(s) {
   return String(s || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+async function getIpl2027Meta(_req, res, next) {
+  try {
+    return res.status(200).json({
+      meta: IPL_2027_META,
+      franchises: getIpl2027TeamList(),
+    });
+  } catch (err) {
+    return next(err);
+  }
 }
 
 async function listTeams(req, res, next) {
@@ -83,6 +95,14 @@ async function getTeamDetail(req, res, next) {
     if (req.query.format) playerQuery['teams.format'] = String(req.query.format).toUpperCase();
     if (req.query.season) playerQuery['teams.season'] = String(req.query.season).trim();
     if (req.query.squadStatus) playerQuery['teams.squadStatus'] = String(req.query.squadStatus).toUpperCase();
+    if (req.query.acquisitionType) {
+      playerQuery['teams.acquisitionType'] = String(req.query.acquisitionType).toUpperCase();
+    }
+    if (req.query.overseas === 'true' || req.query.isOverseas === 'true') {
+      playerQuery['teams.isOverseas'] = true;
+    } else if (req.query.overseas === 'false' || req.query.isOverseas === 'false') {
+      playerQuery['teams.isOverseas'] = false;
+    }
 
     const players = await Player.find(playerQuery).sort({ role: 1, fullName: 1 }).lean();
 
@@ -93,14 +113,34 @@ async function getTeamDetail(req, res, next) {
       bowlers: [],
       unknown: [],
     };
+    const breakdown = {
+      retained: 0,
+      traded: 0,
+      auction: 0,
+      overseas: 0,
+      domestic: 0,
+    };
     const availableSeasons = new Set();
 
     for (const p of players) {
       const relevantMemberships = (p.teams || []).filter((m) => m.teamId === teamId);
       for (const m of relevantMemberships) availableSeasons.add(m.season);
+      const selectedMembership =
+        (req.query.season && relevantMemberships.find((m) => m.season === String(req.query.season).trim())) ||
+        relevantMemberships[relevantMemberships.length - 1] ||
+        null;
+
+      if (selectedMembership) {
+        if (selectedMembership.acquisitionType === 'RETAINED') breakdown.retained += 1;
+        else if (selectedMembership.acquisitionType === 'TRADED') breakdown.traded += 1;
+        else if (selectedMembership.acquisitionType === 'AUCTION') breakdown.auction += 1;
+        if (selectedMembership.isOverseas) breakdown.overseas += 1;
+        else breakdown.domestic += 1;
+      }
+
       const entry = {
         ...p,
-        teamMembership: relevantMemberships[relevantMemberships.length - 1] || null,
+        teamMembership: selectedMembership,
       };
       if (p.role === 'BATTER') grouped.batters.push(entry);
       else if (p.role === 'WICKETKEEPER') grouped.wicketkeepers.push(entry);
@@ -113,14 +153,17 @@ async function getTeamDetail(req, res, next) {
     return res.status(200).json({
       team,
       totalPlayers: players.length,
+      breakdown,
       availableSeasons: Array.from(availableSeasons).sort().reverse(),
       squad: grouped,
       providerConfigured: Boolean(provider?.isConfigured()),
       squadUnavailableReason:
         players.length === 0
-          ? provider?.isConfigured()
-            ? 'No squad has been synced for this team yet. An admin can run Sync Squads with the official series/match ID.'
-            : 'Squad data unavailable: CRICKET_API_KEY (CricketData.org) is not configured on the backend. No fabricated players are shown.'
+          ? team.league === 'IPL'
+            ? 'Squad not synced yet. An admin can click "Sync IPL 2027 Squads" in the Admin Dashboard to load the verified post-auction 2027 squad.'
+            : provider?.isConfigured()
+              ? 'No squad has been synced for this team yet. An admin can run Sync Squads with the official series/match ID.'
+              : 'Squad data unavailable: CRICKET_API_KEY (CricketData.org) is not configured on the backend. No fabricated players are shown.'
           : null,
     });
   } catch (err) {
@@ -141,6 +184,14 @@ async function listPlayers(req, res, next) {
     if (req.query.teamId) filter['teams.teamId'] = String(req.query.teamId).trim().toLowerCase();
     if (req.query.season) filter['teams.season'] = String(req.query.season).trim();
     if (req.query.squadStatus) filter['teams.squadStatus'] = String(req.query.squadStatus).toUpperCase();
+    if (req.query.acquisitionType) {
+      filter['teams.acquisitionType'] = String(req.query.acquisitionType).toUpperCase();
+    }
+    if (req.query.overseas === 'true' || req.query.isOverseas === 'true') {
+      filter['teams.isOverseas'] = true;
+    } else if (req.query.overseas === 'false' || req.query.isOverseas === 'false') {
+      filter['teams.isOverseas'] = false;
+    }
 
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
@@ -233,7 +284,19 @@ async function adminSyncPlayers(req, res, next) {
   }
 }
 
+async function adminSyncIpl2027(req, res, next) {
+  try {
+    const result = await teamPlayerSyncService.syncIpl2027Catalog({
+      triggeredBy: req.user?.email || 'admin',
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
+  getIpl2027Meta,
   listTeams,
   getTeamDetail,
   listPlayers,
@@ -242,4 +305,5 @@ module.exports = {
   adminSyncTeams,
   adminSyncSquads,
   adminSyncPlayers,
+  adminSyncIpl2027,
 };

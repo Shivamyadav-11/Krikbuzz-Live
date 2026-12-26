@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const PLAYER_ROLES = ['BATTER', 'BOWLER', 'ALL_ROUNDER', 'WICKETKEEPER', 'UNKNOWN'];
 const PLAYER_FORMATS = ['TEST', 'ODI', 'T20I', 'IPL', 'T20'];
+const ACQUISITION_TYPES = ['RETAINED', 'TRADED', 'AUCTION', 'UNKNOWN'];
 
 const teamMembershipSchema = new mongoose.Schema(
   {
@@ -23,8 +24,21 @@ const teamMembershipSchema = new mongoose.Schema(
       enum: ['CURRENT', 'HISTORICAL', 'RELEASED'],
       default: 'CURRENT',
     },
+    acquisitionType: {
+      type: String,
+      enum: ACQUISITION_TYPES,
+      default: 'UNKNOWN',
+    },
+    priceCr: { type: Number, default: null },
+    isOverseas: { type: Boolean, default: false },
+    isWicketkeeper: { type: Boolean, default: false },
+    isCaptain: { type: Boolean, default: false },
+    tradedFrom: { type: String, default: null, trim: true },
     roleInTeam: { type: String, default: null, trim: true },
     seriesId: { type: String, default: null, trim: true },
+    sourceName: { type: String, default: null, trim: true },
+    sourceUrl: { type: String, default: null, trim: true },
+    verifiedAt: { type: Date, default: null },
   },
   { _id: false }
 );
@@ -140,6 +154,7 @@ playerSchema.index(
 );
 playerSchema.index({ 'teams.teamId': 1, 'teams.season': 1 });
 playerSchema.index({ 'teams.league': 1, 'teams.format': 1 });
+playerSchema.index({ 'teams.acquisitionType': 1, 'teams.season': 1 });
 playerSchema.index({ supportedFormats: 1, role: 1 });
 playerSchema.index({ fullName: 1 });
 
@@ -148,3 +163,4 @@ const Player = mongoose.model('Player', playerSchema);
 module.exports = Player;
 module.exports.PLAYER_ROLES = PLAYER_ROLES;
 module.exports.PLAYER_FORMATS = PLAYER_FORMATS;
+module.exports.ACQUISITION_TYPES = ACQUISITION_TYPES;

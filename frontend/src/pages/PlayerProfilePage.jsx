@@ -118,6 +118,29 @@ export default function PlayerProfilePage() {
                 <div className="mt-1 text-slate-400">
                   {m.league} • {m.format} • Season {m.season}
                 </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
+                  {m.acquisitionType && m.acquisitionType !== 'UNKNOWN' && (
+                    <span className="rounded bg-navy-800 px-1.5 py-0.5 font-bold text-slate-200">
+                      {m.acquisitionType}
+                      {m.tradedFrom ? ` from ${m.tradedFrom}` : ''}
+                    </span>
+                  )}
+                  {typeof m.priceCr === 'number' && (
+                    <span className="rounded bg-navy-800 px-1.5 py-0.5 font-semibold text-live-glow">
+                      ₹{m.priceCr} Cr
+                    </span>
+                  )}
+                  {m.isCaptain && (
+                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-bold text-amber-300">
+                      Captain
+                    </span>
+                  )}
+                  {m.isOverseas && (
+                    <span className="rounded bg-violet-500/20 px-1.5 py-0.5 font-bold text-violet-300">
+                      Overseas
+                    </span>
+                  )}
+                </div>
               </Link>
             ))}
           </div>

@@ -11,6 +11,7 @@ const syncLogSchema = new mongoose.Schema(
         'TEAM_SYNC',
         'SQUAD_SYNC',
         'PLAYER_SYNC',
+        'IPL_2027_SYNC',
       ],
       required: true,
       index: true,

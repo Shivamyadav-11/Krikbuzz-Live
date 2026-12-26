@@ -17,6 +17,7 @@ const {
   adminSyncTeams,
   adminSyncSquads,
   adminSyncPlayers,
+  adminSyncIpl2027,
 } = require('../controllers/teamPlayerController');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 
@@ -43,5 +44,6 @@ router.get('/teams/sync-status', adminGetTeamPlayerSyncStatus);
 router.post('/teams/sync', adminSyncTeams);
 router.post('/squads/sync', adminSyncSquads);
 router.post('/players/sync', adminSyncPlayers);
+router.post('/ipl-2027/sync', adminSyncIpl2027);
 
 module.exports = router;

@@ -90,6 +90,42 @@ const teamSchema = new mongoose.Schema(
       enum: ['SYNCED', 'PARTIAL', 'UNAVAILABLE'],
       default: 'UNAVAILABLE',
     },
+    season: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    captain: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    headCoach: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    mentor: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    purseRemainingCr: {
+      type: Number,
+      default: null,
+    },
+    totalSquadSize: {
+      type: Number,
+      default: null,
+    },
+    overseasCount: {
+      type: Number,
+      default: null,
+    },
+    verifiedAt: {
+      type: Date,
+      default: null,
+    },
     lastSquadSyncAt: {
       type: Date,
       default: null,

@@ -6,6 +6,11 @@ const { getRedisClient } = require('../config/redis');
 const { SyncLockManager } = require('./fixtureSyncService');
 const { getProviderById } = require('./providers');
 const { getAllOfficialCatalogTeams } = require('./providers/officialTeamsCatalog');
+const {
+  IPL_2027_FRANCHISES,
+  IPL_2027_SOURCE_NAME,
+  IPL_2027_VERIFIED_AT,
+} = require('./providers/ipl2027Catalog');
 const { buildSlug } = require('./fixtureUtils');
 
 function redactError(msg) {
@@ -454,10 +459,183 @@ class TeamPlayerSyncService {
     }
   }
 
+  async syncIpl2027Catalog({ triggeredBy = 'admin' } = {}) {
+    const lockKey = 'krikbuzz:lock:ipl2027:sync';
+    const lock = await this.lockManager.acquire(lockKey, 180000);
+    if (!lock.acquired) {
+      return { status: 'SKIPPED', reason: 'IPL 2027 catalog sync already in progress' };
+    }
+
+    const startedAt = new Date();
+    const verifiedDate = new Date(IPL_2027_VERIFIED_AT);
+    const stats = { fetched: 0, validated: 0, inserted: 0, updated: 0, skipped: 0, duplicatesPrevented: 0, errors: 0 };
+
+    const logDoc = await SyncLog.create({
+      jobType: 'IPL_2027_SYNC',
+      sourceId: 'ipl2027-official-post-auction',
+      status: 'RUNNING',
+      startedAt,
+      instanceId: this.instanceId,
+      lockBackend: lock.backend,
+      triggeredBy,
+    });
+
+    try {
+      for (const franchise of IPL_2027_FRANCHISES) {
+        const { players, ...meta } = franchise;
+        await Team.updateOne(
+          { teamId: meta.teamId },
+          {
+            $set: {
+              ...meta,
+              teamType: 'FRANCHISE',
+              gender: 'MEN',
+              league: 'IPL',
+              memberStatus: 'FRANCHISE',
+              supportedFormats: ['IPL', 'T20'],
+              logoUrl: null,
+              isPlaceholder: false,
+              squadStatus: 'SYNCED',
+              verifiedAt: verifiedDate,
+              lastSquadSyncAt: new Date(),
+              lastSyncedAt: new Date(),
+              source: 'ipl2027-official-post-auction',
+            },
+          },
+          { upsert: true }
+        );
+
+        for (const p of players) {
+          stats.fetched += 1;
+          if (!p.playerId || !p.fullName) {
+            stats.skipped += 1;
+            continue;
+          }
+          stats.validated += 1;
+
+          const membership = {
+            teamId: meta.teamId,
+            teamName: meta.name,
+            league: 'IPL',
+            format: 'IPL',
+            season: '2027',
+            squadStatus: 'CURRENT',
+            acquisitionType: p.acquisitionType || 'UNKNOWN',
+            priceCr: p.priceCr ?? null,
+            isOverseas: Boolean(p.isOverseas),
+            isWicketkeeper: Boolean(p.isWicketkeeper),
+            isCaptain: Boolean(p.isCaptain),
+            tradedFrom: p.tradedFrom || null,
+            roleInTeam: p.isCaptain ? `${p.role} (C)` : p.role,
+            seriesId: 'ipl-2027',
+            sourceName: IPL_2027_SOURCE_NAME,
+            sourceUrl: meta.sourceUrl || 'https://www.iplt20.com',
+            verifiedAt: verifiedDate,
+          };
+
+          const existing = await Player.findOne({
+            $or: [
+              { playerId: p.playerId },
+              { fullName: p.fullName, country: p.country },
+            ],
+          }).lean();
+
+          if (!existing) {
+            await Player.create({
+              playerId: p.playerId,
+              providerPlayerId: null,
+              sourceId: 'official-ipl-2027',
+              fullName: p.fullName,
+              displayName: p.displayName,
+              country: p.country,
+              dateOfBirth: null,
+              role: p.role,
+              rawRole: p.role,
+              battingStyle: null,
+              bowlingStyle: null,
+              imageUrl: null,
+              teams: [membership],
+              supportedFormats: ['IPL', 'T20'],
+              careerStats: null,
+              profileSynced: false,
+              sourceName: IPL_2027_SOURCE_NAME,
+              sourceUrl: meta.sourceUrl || 'https://www.iplt20.com',
+              lastSyncedAt: new Date(),
+            });
+            stats.inserted += 1;
+          } else {
+            // Preserve ALL historical & non-IPL 2027 team memberships; only upsert IPL 2027 entry.
+            const memberships = [...(existing.teams || [])];
+            const idx = memberships.findIndex(
+              (m) => m.league === 'IPL' && m.format === 'IPL' && m.season === '2027'
+            );
+            const currentEntry = idx >= 0 ? memberships[idx] : null;
+            const unchanged =
+              currentEntry &&
+              currentEntry.teamId === membership.teamId &&
+              currentEntry.acquisitionType === membership.acquisitionType &&
+              currentEntry.priceCr === membership.priceCr &&
+              currentEntry.isCaptain === membership.isCaptain &&
+              currentEntry.isOverseas === membership.isOverseas &&
+              currentEntry.squadStatus === 'CURRENT' &&
+              existing.role === p.role;
+
+            if (unchanged) {
+              stats.duplicatesPrevented += 1;
+            } else {
+              if (idx >= 0) memberships[idx] = { ...memberships[idx], ...membership };
+              else memberships.push(membership);
+
+              const nextFormats = Array.from(new Set([...(existing.supportedFormats || []), 'IPL', 'T20']));
+              await Player.updateOne(
+                { _id: existing._id },
+                {
+                  $set: {
+                    role: existing.role && existing.role !== 'UNKNOWN' ? existing.role : p.role,
+                    country: existing.country && existing.country !== 'Unknown' ? existing.country : p.country,
+                    teams: memberships,
+                    supportedFormats: nextFormats,
+                    lastSyncedAt: new Date(),
+                  },
+                }
+              );
+              stats.updated += 1;
+            }
+          }
+        }
+      }
+
+      this.clearCache();
+      const finishedAt = new Date();
+      await SyncLog.updateOne(
+        { _id: logDoc._id },
+        { $set: { status: 'SUCCESS', finishedAt, durationMs: finishedAt - startedAt, stats } }
+      );
+      return {
+        status: 'SUCCESS',
+        season: '2027',
+        teamsSynced: IPL_2027_FRANCHISES.length,
+        lockBackend: lock.backend,
+        stats,
+      };
+    } catch (err) {
+      const finishedAt = new Date();
+      const safeErr = redactError(err.message);
+      stats.errors += 1;
+      await SyncLog.updateOne(
+        { _id: logDoc._id },
+        { $set: { status: 'FAILED', finishedAt, durationMs: finishedAt - startedAt, stats, errorSummary: safeErr } }
+      );
+      return { status: 'FAILED', error: safeErr, stats };
+    } finally {
+      await this.lockManager.release(lockKey, lock.token, lock.backend);
+    }
+  }
+
   async getSyncStatus() {
     const provider = this.getProvider();
     const [recentLogs, teamCount, playerCount, syncedSquadsCount] = await Promise.all([
-      SyncLog.find({ jobType: { $in: ['TEAM_SYNC', 'SQUAD_SYNC', 'PLAYER_SYNC'] } })
+      SyncLog.find({ jobType: { $in: ['TEAM_SYNC', 'SQUAD_SYNC', 'PLAYER_SYNC', 'IPL_2027_SYNC'] } })
         .sort({ startedAt: -1 })
         .limit(20)
         .lean(),

@@ -1,23 +1,26 @@
+const { IPL_2027_FRANCHISES } = require('./ipl2027Catalog');
+
 const flagUrl = (code) => (code ? `https://flagcdn.com/w80/${code.toLowerCase()}.png` : null);
 
 /**
- * Official IPL franchises (all 10 active franchises).
- * ZERO fabricated players, logos, or statistics.
- * Actual season-specific squads are populated exclusively via CricketData.org API sync.
+ * Official IPL franchises (all 10 active franchises) with verified IPL 2027 metadata.
+ * Actual player squads are populated via explicit `syncIpl2027Catalog()` or CricketData.org API sync.
  */
-const IPL_TEAMS = [
-  { teamId: 'ipl-csk', name: 'Chennai Super Kings', shortName: 'CSK', country: 'India', flagCode: 'in', primaryColor: '#F9CD05', aliases: ['CSK', 'Chennai Super Kings'] },
-  { teamId: 'ipl-mi', name: 'Mumbai Indians', shortName: 'MI', country: 'India', flagCode: 'in', primaryColor: '#004BA0', aliases: ['MI', 'Mumbai Indians'] },
-  { teamId: 'ipl-rcb', name: 'Royal Challengers Bengaluru', shortName: 'RCB', country: 'India', flagCode: 'in', primaryColor: '#EC1C24', aliases: ['RCB', 'Royal Challengers Bangalore', 'Royal Challengers Bengaluru'] },
-  { teamId: 'ipl-kkr', name: 'Kolkata Knight Riders', shortName: 'KKR', country: 'India', flagCode: 'in', primaryColor: '#3A225D', aliases: ['KKR', 'Kolkata Knight Riders'] },
-  { teamId: 'ipl-dc', name: 'Delhi Capitals', shortName: 'DC', country: 'India', flagCode: 'in', primaryColor: '#0078BC', aliases: ['DC', 'Delhi Capitals'] },
-  { teamId: 'ipl-rr', name: 'Rajasthan Royals', shortName: 'RR', country: 'India', flagCode: 'in', primaryColor: '#EA1A85', aliases: ['RR', 'Rajasthan Royals'] },
-  { teamId: 'ipl-srh', name: 'Sunrisers Hyderabad', shortName: 'SRH', country: 'India', flagCode: 'in', primaryColor: '#FF822A', aliases: ['SRH', 'Sunrisers Hyderabad'] },
-  { teamId: 'ipl-pbks', name: 'Punjab Kings', shortName: 'PBKS', country: 'India', flagCode: 'in', primaryColor: '#ED1B24', aliases: ['PBKS', 'Punjab Kings'] },
-  { teamId: 'ipl-lsg', name: 'Lucknow Super Giants', shortName: 'LSG', country: 'India', flagCode: 'in', primaryColor: '#00AEEF', aliases: ['LSG', 'Lucknow Super Giants'] },
-  { teamId: 'ipl-gt', name: 'Gujarat Titans', shortName: 'GT', country: 'India', flagCode: 'in', primaryColor: '#1B2133', aliases: ['GT', 'Gujarat Titans'] },
-].map((t) => ({
-  ...t,
+const IPL_TEAMS = IPL_2027_FRANCHISES.map((t) => ({
+  teamId: t.teamId,
+  name: t.name,
+  shortName: t.shortName,
+  country: t.country,
+  flagCode: t.flagCode,
+  primaryColor: t.primaryColor,
+  aliases: t.aliases,
+  season: t.season,
+  captain: t.captain,
+  headCoach: t.headCoach,
+  mentor: t.mentor,
+  purseRemainingCr: t.purseRemainingCr,
+  totalSquadSize: t.totalSquadSize,
+  overseasCount: t.overseasCount,
   teamType: 'FRANCHISE',
   gender: 'MEN',
   league: 'IPL',
@@ -27,7 +30,7 @@ const IPL_TEAMS = [
   isPlaceholder: false,
   squadStatus: 'UNAVAILABLE',
   source: 'official-registry',
-  sourceUrl: 'https://www.iplt20.com',
+  sourceUrl: t.sourceUrl || 'https://www.iplt20.com',
 }));
 
 /**

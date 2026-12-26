@@ -31,6 +31,7 @@ export default function TeamPlayerAdminSection() {
     try {
       let res;
       if (action === 'teams') res = await adminAPI.syncTeams();
+      else if (action === 'ipl2027') res = await adminAPI.syncIpl2027();
       else if (action === 'squads') res = await adminAPI.syncSquads({ seriesId, league, format, season });
       else res = await adminAPI.syncPlayers({ search: playerSearch, maxPlayers: 10 });
       setFeedback({
@@ -63,14 +64,24 @@ export default function TeamPlayerAdminSection() {
             {status?.provider?.configured && ` (${status.provider.hitsToday}/${status.provider.rateLimitPerDay} hits today)`}
           </p>
         </div>
-        <button
-          disabled={Boolean(busy)}
-          onClick={() => runSync('teams')}
-          className="btn-primary !px-3 !py-1.5 !text-xs"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${busy === 'teams' ? 'animate-spin' : ''}`} />
-          Sync Teams
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            disabled={Boolean(busy)}
+            onClick={() => runSync('ipl2027')}
+            className="btn-primary !px-3 !py-1.5 !text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${busy === 'ipl2027' ? 'animate-spin' : ''}`} />
+            Sync IPL 2027 Squads
+          </button>
+          <button
+            disabled={Boolean(busy)}
+            onClick={() => runSync('teams')}
+            className="btn-secondary !px-3 !py-1.5 !text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${busy === 'teams' ? 'animate-spin' : ''}`} />
+            Sync Teams
+          </button>
+        </div>
       </div>
 
       {feedback.text && (

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { Activity, CalendarDays, RefreshCw } from 'lucide-react';
+import { Activity, RefreshCw, Trophy } from 'lucide-react';
 import { iplSimAPI } from '../api/client';
 import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
@@ -41,7 +41,7 @@ export default function LiveIplRedirectPage() {
       title="No IPL Match Currently Live"
       description={
         error ||
-        'Generic demo matches are excluded from the public Live section. View the IPL 2027 schedule and points table, or start the local simulation scheduler.'
+        'Generic demo matches are excluded from the public Live section. View the IPL Live Match Centre and Points Table.'
       }
       action={
         <div className="flex flex-wrap justify-center gap-2">
@@ -50,8 +50,8 @@ export default function LiveIplRedirectPage() {
             Refresh
           </button>
           <Link to="/cricket/ipl" className="btn-primary">
-            <CalendarDays className="h-4 w-4" aria-hidden="true" />
-            View IPL Schedule &amp; Table
+            <Trophy className="h-4 w-4" aria-hidden="true" />
+            View IPL Live &amp; Table
           </Link>
         </div>
       }

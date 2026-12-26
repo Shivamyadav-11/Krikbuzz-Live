@@ -770,7 +770,15 @@ class IplTournamentService {
       }
 
       const { ball, meta: ballMeta } = buildDeliveryFromOutcome({ ...ctx, matchId }, null, randomFn);
-      const savedBall = await Ball.create({ ...ball, cycle: 1 });
+      let savedBall;
+      try {
+        savedBall = await Ball.create({ ...ball, cycle: 1 });
+      } catch (dupErr) {
+        if (dupErr && dupErr.code === 11000) {
+          return null;
+        }
+        throw dupErr;
+      }
       this.lastBallTimestamp = new Date().toISOString();
       this.lastError = null;
 
@@ -1091,6 +1099,69 @@ class IplTournamentService {
     const liveMatch = meta.activeMatchId
       ? await Match.findOne({ matchId: meta.activeMatchId }).lean()
       : null;
+    let liveMatchDetail = null;
+    if (liveMatch) {
+      const liveBalls = await Ball.find({ matchId: liveMatch.matchId }).sort({ seq: 1 }).lean();
+      const sc = computeMatchScorecard(liveMatch, liveBalls);
+      const activeInn =
+        sc.innings.find((i) => i.innings === (liveMatch.currentInnings || 1)) ||
+        sc.innings[sc.innings.length - 1] ||
+        null;
+      const lastBall = liveBalls[liveBalls.length - 1] || null;
+      const activeFx =
+        leagueFixtures.find((f) => f.matchId === liveMatch.matchId) ||
+        playoffs.find((f) => f.matchId === liveMatch.matchId) ||
+        null;
+      const currentBatters = activeInn
+        ? activeInn.batting.filter((b) => !b.isOut).slice(-2)
+        : [];
+      const currentBowler =
+        activeInn && lastBall
+          ? activeInn.bowling.find((bw) => bw.name === lastBall.bowler) || null
+          : null;
+      const maxLegalBalls = (liveMatch.metadata?.maxOvers || meta.maxOvers || 20) * 6;
+      const legalSoFar = activeInn
+        ? liveBalls.filter((b) => b.innings === activeInn.innings && b.isLegal !== false).length
+        : 0;
+      const ballsRemaining = Math.max(0, maxLegalBalls - legalSoFar);
+      const target = liveMatch.target || null;
+      const runsRequired =
+        target && (liveMatch.currentInnings || 1) === 2
+          ? Math.max(0, target - (activeInn?.runs || 0))
+          : null;
+      const requiredRunRate =
+        runsRequired !== null && ballsRemaining > 0
+          ? ((runsRequired * 6) / ballsRemaining).toFixed(2)
+          : null;
+      liveMatchDetail = {
+        matchId: liveMatch.matchId,
+        matchNumber: activeFx?.matchNumber || liveMatch.metadata?.matchNumber || null,
+        stage: activeFx?.stage || liveMatch.metadata?.stage || 'League',
+        title: liveMatch.title,
+        venue: liveMatch.venue,
+        teamA: activeFx?.teamA || { name: liveMatch.teams?.teamA, shortName: liveMatch.teams?.teamA },
+        teamB: activeFx?.teamB || { name: liveMatch.teams?.teamB, shortName: liveMatch.teams?.teamB },
+        currentInnings: liveMatch.currentInnings || 1,
+        status: liveMatch.status,
+        target,
+        runsRequired,
+        ballsRemaining,
+        requiredRunRate,
+        scores: sc.innings.map((i) => ({
+          innings: i.innings,
+          battingTeam: i.battingTeam,
+          runs: i.runs,
+          wickets: i.wickets,
+          oversDisplay: i.oversDisplay,
+          runRate: i.runRate,
+        })),
+        currentBatters,
+        currentBowler,
+        recentBalls: liveBalls.slice(-12).reverse(),
+        lastCommentary: lastBall?.commentary || '',
+        totalBalls: liveBalls.length,
+      };
+    }
     const nextMatch =
       leagueFixtures.find((f) => f.status === 'SCHEDULED') ||
       playoffs.find((f) => f.status === 'SCHEDULED') ||
@@ -1130,6 +1201,7 @@ class IplTournamentService {
         completedPlayoffs,
       },
       liveMatch,
+      liveMatchDetail,
       nextMatch,
       pointsTable: table,
       playoffs,

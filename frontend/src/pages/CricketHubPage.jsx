@@ -15,7 +15,7 @@ import {
 import { cricketAPI } from '../api/client';
 import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
-import IplScheduleAndTable from '../components/IplScheduleAndTable';
+import IplLiveAndTable from '../components/IplLiveAndTable';
 
 const CATEGORIES = [
   { id: 'ipl', label: 'IPL', subtitle: 'Franchise T20', icon: Trophy },
@@ -371,12 +371,19 @@ export default function CricketHubPage() {
         })}
       </nav>
 
-      {/* Sub-tabs: Matches | Teams | Players */}
+      {/* Sub-tabs: Live/Matches | Teams | Players */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2" role="tablist" aria-label={`${activeMeta.label} sections`}>
           {SECTIONS.map(({ id, label, icon: Icon }) => {
+            const displayLabel = category === 'ipl' && id === 'matches' ? 'Live' : label;
             const count =
-              id === 'matches' ? counts.matches : id === 'teams' ? counts.teams : counts.players;
+              id === 'matches'
+                ? category === 'ipl'
+                  ? undefined
+                  : counts.matches
+                : id === 'teams'
+                  ? counts.teams
+                  : counts.players;
             return (
               <button
                 key={id}
@@ -391,7 +398,7 @@ export default function CricketHubPage() {
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                {label}
+                {displayLabel}
                 {typeof count === 'number' && (
                   <span
                     className={`rounded-full px-1.5 py-0.5 text-[10px] ${
@@ -406,7 +413,7 @@ export default function CricketHubPage() {
           })}
         </div>
 
-        {section === 'matches' && (
+        {section === 'matches' && category !== 'ipl' && (
           <div className="flex flex-wrap gap-1.5">
             {[
               { id: '', label: 'All' },
@@ -431,7 +438,8 @@ export default function CricketHubPage() {
         )}
       </div>
 
-      {/* Filters */}
+      {/* Filters (hidden for continuous IPL Live view — no schedule/calendar filters) */}
+      {!(category === 'ipl' && section === 'matches') && (
       <div className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="relative">
           <label htmlFor="hub-search" className="sr-only">Search {activeMeta.label}</label>
@@ -557,6 +565,7 @@ export default function CricketHubPage() {
           </div>
         )}
       </div>
+      )}
 
       {error && (
         <div
@@ -576,13 +585,8 @@ export default function CricketHubPage() {
       {loading ? (
         <LoadingSpinner label={`Loading ${activeMeta.label} ${section}...`} />
       ) : category === 'ipl' && section === 'matches' ? (
-        <IplScheduleAndTable
-          season={season || '2027'}
-          officialMatches={data?.matches || []}
+        <IplLiveAndTable
           officialTeams={data?.teams?.length ? data.teams : data?.teamOptions || []}
-          officialLoading={loading}
-          officialError={error}
-          onRetryOfficial={loadCategory}
         />
       ) : error ? null : section === 'matches' ? (
         data?.matches?.length ? (

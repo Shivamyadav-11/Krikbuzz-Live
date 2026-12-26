@@ -163,6 +163,43 @@ test('E2E Acceptance: real timer + real ws automatically runs M1 -> completes ->
   assert.equal(ov.pointsTable.completedLeagueMatches, 1);
   assert.equal(ov.pointsTable.standings.reduce((s, r) => s + r.played, 0), 2);
 
+  // Verify overview.liveMatchDetail exposes live Match Centre fields for Match 2
+  assert.ok(ov.liveMatchDetail, 'overview must include liveMatchDetail while a match is LIVE');
+  assert.equal(ov.liveMatchDetail.matchId, 'ipl2027-sim-m02');
+  assert.ok(Array.isArray(ov.liveMatchDetail.currentBatters), 'liveMatchDetail includes currentBatters');
+  assert.ok(ov.liveMatchDetail.currentBowler, 'liveMatchDetail includes currentBowler');
+  assert.ok(Array.isArray(ov.liveMatchDetail.recentBalls) && ov.liveMatchDetail.recentBalls.length >= 1, 'liveMatchDetail includes recentBalls');
+  assert.ok(ov.liveMatchDetail.lastCommentary, 'liveMatchDetail includes lastCommentary');
+
+  // Verify backend restart recovery mid-Match-2 produces ZERO duplicate deliveries
+  const m2BallsBefore = await Ball.find({ matchId: 'ipl2027-sim-m02' }).sort({ seq: 1 }).lean();
+  const restartedService = new iplTournamentService.IplTournamentService();
+  await restartedService.startTournament({
+    ballIntervalMs: 25,
+    minIntervalMs: 10,
+    maxOvers: 2,
+    allowFutureOverride: true,
+    autoProgress: true,
+  });
+  const restartDeadline = Date.now() + 10000;
+  let m2BallsAfter = m2BallsBefore;
+  while (Date.now() < restartDeadline) {
+    m2BallsAfter = await Ball.find({ matchId: 'ipl2027-sim-m02' }).sort({ seq: 1 }).lean();
+    if (m2BallsAfter.length >= m2BallsBefore.length + 3) break;
+    await new Promise((r) => setTimeout(r, 60));
+  }
+  await restartedService.pauseSimulation();
+
+  const m2Seqs = m2BallsAfter.map((b) => b.seq);
+  assert.ok(
+    m2BallsAfter.length >= m2BallsBefore.length + 3,
+    `Restarted service must continue generating M2 balls (before=${m2BallsBefore.length}, after=${m2BallsAfter.length})`
+  );
+  assert.equal(new Set(m2Seqs).size, m2Seqs.length, 'Restart must produce ZERO duplicate seqs');
+  for (let i = 1; i < m2Seqs.length; i += 1) {
+    assert.equal(m2Seqs[i], m2Seqs[i - 1] + 1, 'Restarted seq numbers must be strictly consecutive');
+  }
+
   // Verify real WebSocket event stream delivered live events
   const eventTypes = new Set(events.map((e) => e.type));
   assert.ok(eventTypes.has('match_started'), 'WS received match_started');
@@ -178,7 +215,9 @@ test('E2E Acceptance: real timer + real ws automatically runs M1 -> completes ->
     pointsTableCompletedLeague: ov.pointsTable.completedLeagueMatches,
     secondMatchId: m2Fx.matchId,
     secondMatchStatus: m2Fx.status,
-    m2PersistedBalls: m2BallCount,
+    m2PersistedBallsBeforeRestart: m2BallsBefore.length,
+    m2PersistedBallsAfterRestart: m2BallsAfter.length,
+    restartDuplicates: m2Seqs.length - new Set(m2Seqs).size,
     liveFixturesCount: liveFixtures.length,
     wsEventsReceived: events.length,
     directMatchWsBallFrames: directBallFrames.length,

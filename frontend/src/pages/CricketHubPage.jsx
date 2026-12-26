@@ -15,6 +15,7 @@ import {
 import { cricketAPI } from '../api/client';
 import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
+import IplScheduleAndTable from '../components/IplScheduleAndTable';
 
 const CATEGORIES = [
   { id: 'ipl', label: 'IPL', subtitle: 'Franchise T20', icon: Trophy },
@@ -574,6 +575,15 @@ export default function CricketHubPage() {
 
       {loading ? (
         <LoadingSpinner label={`Loading ${activeMeta.label} ${section}...`} />
+      ) : category === 'ipl' && section === 'matches' ? (
+        <IplScheduleAndTable
+          season={season || '2027'}
+          officialMatches={data?.matches || []}
+          officialTeams={data?.teams?.length ? data.teams : data?.teamOptions || []}
+          officialLoading={loading}
+          officialError={error}
+          onRetryOfficial={loadCategory}
+        />
       ) : error ? null : section === 'matches' ? (
         data?.matches?.length ? (
           <div className="grid gap-4 md:grid-cols-2">

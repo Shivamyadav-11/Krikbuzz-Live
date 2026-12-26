@@ -555,6 +555,8 @@ async function getCricketCategory(req, res, next) {
         teamId: t.teamId,
         name: t.name,
         shortName: t.shortName,
+        primaryColor: t.primaryColor || null,
+        logoUrl: t.logoUrl || null,
       })),
       matches: section === 'all' || section === 'matches' ? matches : [],
       teams: section === 'all' || section === 'teams' ? teams : [],

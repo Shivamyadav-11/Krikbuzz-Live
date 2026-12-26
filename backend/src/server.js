@@ -17,6 +17,7 @@ const {
   closeWebSocketServer,
 } = require('./sockets/wsServer');
 const simulator = require('./services/simulator');
+const iplTournamentService = require('./services/iplTournamentService');
 const fixtureSyncService = require('./services/fixtureSyncService');
 const { scoreOverPredictions, rescorePendingPredictions } = require('./services/predictionService');
 const { sendWicketNotification } = require('./services/pushService');
@@ -112,9 +113,15 @@ async function startServer() {
       await simulator.init();
       await rescorePendingPredictions();
       fixtureSyncService.startScheduler();
+      if (env.iplSimAutoStart) {
+        iplTournamentService
+          .startTournament({ ballIntervalMs: env.iplSimIntervalMs, allowFutureOverride: true })
+          .catch((err) => console.warn('[IPL-SIM] Auto-start skipped:', err.message));
+      }
     },
     onLoseLeadership: () => {
       fixtureSyncService.stopScheduler();
+      iplTournamentService.stopTimer();
       commentaryBatcher.stop();
       simulator.stopAll();
     },
@@ -147,6 +154,7 @@ async function startServer() {
     console.log(`[SERVER] ${signal} received, shutting down gracefully...`);
     await leaderElector.stop();
     fixtureSyncService.stopScheduler();
+    iplTournamentService.stopTimer();
     commentaryBatcher.stop();
     simulator.stopAll();
     await closeWebSocketServer();

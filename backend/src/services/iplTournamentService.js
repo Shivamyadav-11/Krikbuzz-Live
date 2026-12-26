@@ -1,4 +1,5 @@
 const os = require('os');
+const mongoose = require('mongoose');
 const Match = require('../models/Match');
 const Ball = require('../models/Ball');
 const { IPL_2027_FRANCHISES } = require('./providers/ipl2027Catalog');
@@ -22,7 +23,7 @@ const { SyncLockManager } = require('./fixtureSyncService');
 const { broadcastTournamentEvent } = require('../sockets/wsServer');
 
 const STATE_DOC_ID = 'ipl-2027-sim-state';
-const DEFAULT_BALL_INTERVAL_MS = 1000;
+const DEFAULT_BALL_INTERVAL_MS = 3000;
 const MAX_LOGS = 80;
 
 const FRANCHISE_MAP = new Map(IPL_2027_FRANCHISES.map((f) => [f.teamId, f]));
@@ -43,6 +44,21 @@ class IplTournamentService {
     this.stepping = false;
     this.lock = null;
     this.lastMatchSeq = 0;
+    this.lastBallTimestamp = null;
+    this.lastError = null;
+  }
+
+  assertSafeDatabaseTarget(uriOverride = null) {
+    const uri = uriOverride || '';
+    const host = mongoose.connection?.host || '';
+    if (
+      process.env.ALLOW_ATLAS_IPL_SIM !== 'true' &&
+      (/mongodb\.net/i.test(host) || /mongodb\.net/i.test(uri) || /^mongodb\+srv:\/\//i.test(uri))
+    ) {
+      throw new Error(
+        'Safety block: Refusing to run IPL simulation writes against MongoDB Atlas. Use an isolated local/test database or set ALLOW_ATLAS_IPL_SIM=true explicitly.'
+      );
+    }
   }
 
   emit(eventType, payload = {}) {
@@ -654,7 +670,8 @@ class IplTournamentService {
       // If no match is active, atomically claim the earliest eligible SCHEDULED match
       if (!meta.activeMatchId) {
         const nowMs = Date.now();
-        const allowFuture = Boolean(meta.allowFutureOverride);
+        // In simulation mode, start immediately regardless of future display date unless explicitly disabled
+        const allowFuture = meta.allowFutureOverride !== false;
         const isEligible = (f) =>
           f.status === 'SCHEDULED' && (allowFuture || !f.scheduledAt || new Date(f.scheduledAt).getTime() <= nowMs);
 
@@ -698,7 +715,11 @@ class IplTournamentService {
         const loc = this.findFixture(meta, activeFx.matchId);
         const nextFxs = [...(meta.fixtures || [])];
         const nextPos = [...(meta.playoffs || [])];
-        const startedFx = { ...activeFx, status: 'LIVE' };
+        const startedFx = {
+          ...activeFx,
+          status: 'LIVE',
+          simulationStartedAt: new Date().toISOString(),
+        };
         if (loc.listKey === 'fixtures') nextFxs[loc.idx] = startedFx;
         else nextPos[loc.idx] = startedFx;
 
@@ -743,6 +764,8 @@ class IplTournamentService {
 
       const { ball, meta: ballMeta } = buildDeliveryFromOutcome({ ...ctx, matchId }, null, randomFn);
       const savedBall = await Ball.create({ ...ball, cycle: 1 });
+      this.lastBallTimestamp = new Date().toISOString();
+      this.lastError = null;
 
       await Match.updateOne(
         { matchId },
@@ -788,6 +811,9 @@ class IplTournamentService {
       }
 
       return { matchId, ball: savedBall.toObject(), meta: ballMeta };
+    } catch (err) {
+      this.lastError = err.message;
+      throw err;
     } finally {
       this.stepping = false;
     }
@@ -890,6 +916,7 @@ class IplTournamentService {
   }
 
   async startTournament({ ballIntervalMs, allowFutureOverride, autoProgress } = {}) {
+    this.assertSafeDatabaseTarget();
     if (process.env.NODE_ENV === 'production' && process.env.IPL_SIM_ALLOW_PROD !== 'true') {
       return {
         status: 'BLOCKED_IN_PROD',
@@ -912,7 +939,8 @@ class IplTournamentService {
 
     const intervalMs = Math.max(200, Math.min(10000, Number(ballIntervalMs || meta.ballIntervalMs) || DEFAULT_BALL_INTERVAL_MS));
     const nextAutoProgress = typeof autoProgress === 'boolean' ? autoProgress : meta.autoProgress !== false;
-    const nextAllowFuture = typeof allowFutureOverride === 'boolean' ? allowFutureOverride : Boolean(meta.allowFutureOverride);
+    // Default TRUE in simulation mode so matches start immediately regardless of future scheduled display date
+    const nextAllowFuture = typeof allowFutureOverride === 'boolean' ? allowFutureOverride : meta.allowFutureOverride !== false;
     await this.saveState(
       {
         tournamentStatus: 'RUNNING',
@@ -1038,6 +1066,22 @@ class IplTournamentService {
       null;
     const { orangeCap, purpleCap } = this.getTopCaps(meta.playerStats);
 
+    const completedLeague = leagueFixtures.filter((f) => f.status === 'COMPLETED').length;
+    const completedPlayoffs = playoffs.filter((f) => f.status === 'COMPLETED').length;
+    const schedulerHealth = {
+      running: Boolean(this.timer),
+      status: meta.tournamentStatus || 'IDLE',
+      currentMatchId: meta.activeMatchId || null,
+      queuePosition: completedLeague + completedPlayoffs + (meta.activeMatchId ? 1 : 0),
+      totalQueue: leagueFixtures.length + playoffs.length,
+      lastBallTimestamp: this.lastBallTimestamp,
+      lastError: this.lastError,
+      ballIntervalMs: meta.ballIntervalMs || DEFAULT_BALL_INTERVAL_MS,
+      allowFutureOverride: meta.allowFutureOverride !== false,
+      autoProgress: meta.autoProgress !== false,
+      simulationMode: true,
+    };
+
     return {
       competitionId: SIM_COMPETITION_ID,
       competitionName: SIM_COMPETITION_NAME,
@@ -1047,11 +1091,12 @@ class IplTournamentService {
       initialized: true,
       tournamentStatus: meta.tournamentStatus || 'IDLE',
       ballIntervalMs: meta.ballIntervalMs || DEFAULT_BALL_INTERVAL_MS,
+      schedulerHealth,
       progress: {
         totalLeague: leagueFixtures.length,
-        completedLeague: leagueFixtures.filter((f) => f.status === 'COMPLETED').length,
+        completedLeague,
         totalPlayoffs: playoffs.length,
-        completedPlayoffs: playoffs.filter((f) => f.status === 'COMPLETED').length,
+        completedPlayoffs,
       },
       liveMatch,
       nextMatch,

@@ -16,7 +16,7 @@ import {
 import { cricketAPI, iplSimAPI, WS_BASE } from '../api/client';
 import { MatchCardSkeleton } from './SkeletonLoader';
 
-const SIM_BADGE = 'SIMULATED – NOT OFFICIAL IPL RESULT';
+const SIM_BADGE = 'SIMULATED – NOT OFFICIAL IPL MATCH/RESULT';
 
 function formatIst(dateStr, confirmed = true) {
   if (!dateStr) return 'Date TBC';
@@ -188,6 +188,7 @@ export default function IplScheduleAndTable({
   const [officialTable, setOfficialTable] = useState(null);
   const [simFixtures, setSimFixtures] = useState([]);
   const [simTable, setSimTable] = useState(null);
+  const [simHealth, setSimHealth] = useState(null);
   const [simLoading, setSimLoading] = useState(false);
   const [simError, setSimError] = useState('');
   const [showAllUpcoming, setShowAllUpcoming] = useState(false);
@@ -207,12 +208,14 @@ export default function IplScheduleAndTable({
     setSimLoading(true);
     setSimError('');
     try {
-      const [fxRes, ptsRes] = await Promise.all([
+      const [fxRes, ptsRes, ovRes] = await Promise.all([
         iplSimAPI.fixtures({ stage: 'all' }),
         iplSimAPI.pointsTable(),
+        iplSimAPI.overview().catch(() => null),
       ]);
       setSimFixtures(fxRes?.fixtures || []);
       setSimTable(ptsRes);
+      setSimHealth(ovRes?.schedulerHealth || null);
     } catch (err) {
       setSimError(err.friendlyMessage || 'Failed to load simulated IPL fixtures.');
     } finally {
@@ -330,6 +333,28 @@ export default function IplScheduleAndTable({
           </span>
         )}
       </div>
+
+      {isSimulated && simHealth && (
+        <div className="card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-[11px] text-slate-300">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>
+              Scheduler: <strong className={simHealth.running ? 'text-live-glow' : 'text-amber-300'}>{simHealth.status}</strong>
+            </span>
+            <span>
+              Current Match: <strong className="font-mono text-white">{simHealth.currentMatchId || 'None'}</strong>
+            </span>
+            <span>
+              Queue: <strong className="text-white">{simHealth.queuePosition}/{simHealth.totalQueue}</strong>
+            </span>
+            <span>
+              Interval: <strong className="text-white">{Math.round((simHealth.ballIntervalMs || 3000) / 1000)}s/ball</strong>
+            </span>
+          </div>
+          {simHealth.lastError && (
+            <span className="font-semibold text-rose-300">Error: {simHealth.lastError}</span>
+          )}
+        </div>
+      )}
 
       {/* Side-by-side 60% / 40% Desktop Layout */}
       <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">

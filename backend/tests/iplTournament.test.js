@@ -217,15 +217,36 @@ test('Admin simulation controls enforce RBAC, reset confirmation, pause/resume, 
   assert.equal(apOff.status, 200);
   assert.equal(apOff.body.autoProgress, false);
 
-  // Future-date gating: scheduled matches are in March 2027 (> Dec 2026) -> waits without override!
+  // Explicit future-date gating works when allowFutureOverride is explicitly false
+  await iplTournamentService.saveState({ allowFutureOverride: false });
   const waited = await iplTournamentService.stepOnce();
   assert.equal(waited.status, 'WAITING_FOR_SCHEDULED_DATE');
 
-  // Dev override starts match 1 cleanly & produces seq 1
-  const started = await request(app).post('/api/ipl-sim/next-match').set('Authorization', `Bearer ${adminToken}`).send({ allowFutureOverride: true });
+  // Default simulation mode (allowFutureOverride: true) starts Match 1 IMMEDIATELY despite future scheduledAt!
+  await iplTournamentService.saveState({ allowFutureOverride: true });
+  const started = await request(app).post('/api/ipl-sim/next-match').set('Authorization', `Bearer ${adminToken}`).send({});
   assert.equal(started.status, 200);
   assert.equal(started.body.status, 'STARTED');
   assert.equal(started.body.matchId, 'ipl2027-sim-m01');
+
+  // Confirm schedulerHealth exposes currentMatchId, queuePosition, lastBallTimestamp, and Atlas guard
+  const healthOv = await request(app).get('/api/ipl-sim/overview');
+  assert.equal(healthOv.body.schedulerHealth.currentMatchId, 'ipl2027-sim-m01');
+  assert.equal(healthOv.body.schedulerHealth.queuePosition, 1);
+  assert.ok(healthOv.body.schedulerHealth.lastBallTimestamp);
+  assert.equal(healthOv.body.fixtures ? healthOv.body.fixtures[0].fixtureClassification : 'SIMULATED_FIXTURE', 'SIMULATED_FIXTURE');
+  assert.throws(
+    () => iplTournamentService.assertSafeDatabaseTarget('mongodb+srv://u:p@cluster.mongodb.net/krikbuzz_live'),
+    /Atlas/i
+  );
+
+  // Confirm Match 1 LIVE has simulationStartedAt separate from future scheduledAt & only 1 match LIVE
+  const fxList = await request(app).get('/api/ipl-sim/fixtures').query({ stage: 'league' });
+  const liveCount = fxList.body.fixtures.filter((f) => f.status === 'LIVE').length;
+  assert.equal(liveCount, 1);
+  assert.ok(fxList.body.fixtures[0].simulationStartedAt);
+  assert.equal(fxList.body.fixtures[0].fixtureClassification, 'SIMULATED_FIXTURE');
+  assert.equal(fxList.body.fixtures[1].status, 'SCHEDULED');
 
   // Restart recovery: brand-new service instance resumes mid-match cleanly at seq 2 with zero duplicates!
   const { IplTournamentService } = require('../src/services/iplTournamentService');

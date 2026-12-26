@@ -67,7 +67,7 @@ export default function WinProbabilityCard({ match, winProbability, history = []
 
   return (
     <section
-      className="card overflow-hidden border-navy-600/80 bg-gradient-to-br from-navy-900 via-navy-800/90 to-navy-900 p-5 sm:p-6"
+      className="card scoreboard-surface overflow-hidden border-navy-600/80 bg-gradient-to-br from-navy-900 via-navy-800/90 to-navy-900 p-5 sm:p-6"
       aria-label="Live Win Probability"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -272,7 +272,7 @@ export default function WinProbabilityCard({ match, winProbability, history = []
         </div>
       )}
 
-      <p className="mt-3 text-[10px] text-slate-500">
+      <p className="mt-3 text-[10px] text-slate-400">
         Estimated probabilistically from live match factors (score, wickets, overs, run rates,
         momentum, format); not historically validated for wagering.
       </p>

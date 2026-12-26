@@ -13,7 +13,7 @@ export default function ScoreboardBanner({
 }) {
   if (!match) return null;
 
-  const recentBalls = balls.slice(-12);
+  const recentBalls = balls.slice(-6);
   const currentInn = match.currentInnings || 1;
   const innData = scorecard?.innings?.find((i) => i.innings === currentInn);
   const batters = innData?.currentBatters || [];
@@ -56,7 +56,7 @@ export default function ScoreboardBanner({
 
   return (
     <section
-      className="card relative overflow-hidden border-navy-600/80 bg-gradient-to-br from-navy-900 via-navy-800/95 to-navy-900 p-4 sm:p-6"
+      className="card scoreboard-surface relative overflow-hidden border-navy-600/80 bg-gradient-to-br from-navy-900 via-navy-800/95 to-navy-900 p-4 sm:p-6"
       aria-label="Live scoreboard"
     >
       {/* Screen-reader live regions ONLY for score and wickets (not chat messages) */}
@@ -112,12 +112,14 @@ export default function ScoreboardBanner({
           <div className="mt-2 flex flex-wrap items-baseline gap-3">
             <div
               key={lastScorePulse}
-              className="animate-score-pop text-4xl font-black tracking-tight text-white sm:text-5xl"
+              className="animate-score-pop text-4xl font-black tabular-nums tracking-tight text-slate-900 dark:text-white sm:text-5xl"
             >
-              {match.score ?? 0}/{match.wickets ?? 0}
+              <span>{match.score ?? 0}</span>
+              <span className="mx-0.5 text-slate-500 dark:text-slate-400">/</span>
+              <span className="text-live dark:text-live-glow">{match.wickets ?? 0}</span>
             </div>
-            <div className="text-lg font-bold text-slate-300 sm:text-xl">
-              ({oversDisplay} <span className="text-sm font-medium text-slate-400">ov</span>)
+            <div className="text-lg font-bold tabular-nums text-slate-700 dark:text-slate-200 sm:text-xl">
+              ({oversDisplay} <span className="text-sm font-semibold text-slate-600 dark:text-slate-300">ov</span>)
             </div>
           </div>
 

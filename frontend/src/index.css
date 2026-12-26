@@ -2,14 +2,37 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --kb-bg: #070c16;
+  --kb-surface: #0d1526;
+  --kb-surface-elevated: #131e33;
+  --kb-border: rgba(38, 56, 90, 0.65);
+  --kb-text: #f1f5f9;
+  --kb-text-muted: #94a3b8;
+  --kb-accent: #10b981;
+  --kb-accent-glow: #34d399;
+}
+
+html.light {
+  --kb-bg: #f1f5f9;
+  --kb-surface: #ffffff;
+  --kb-surface-elevated: #f8fafc;
+  --kb-border: #cbd5e1;
+  --kb-text: #0f172a;
+  --kb-text-muted: #475569;
+  --kb-accent: #059669;
+  --kb-accent-glow: #047857;
+}
+
 @layer base {
   html,
   body,
   #root {
     min-height: 100%;
-    background-color: #050b18;
-    color: #f1f5f9;
+    background-color: var(--kb-bg);
+    color: var(--kb-text);
     overflow-x: hidden;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   /* High-contrast visible focus ring for keyboard navigation */
@@ -26,7 +49,7 @@
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #1f3661 #0a1428;
+    scrollbar-color: #26385a #0d1526;
   }
 
   *::-webkit-scrollbar {
@@ -35,22 +58,148 @@
   }
 
   *::-webkit-scrollbar-track {
-    background: #0a1428;
+    background: #0d1526;
   }
 
   *::-webkit-scrollbar-thumb {
-    background: #1f3661;
+    background: #26385a;
     border-radius: 9999px;
+  }
+
+  /* Clean light-mode overrides preserving high contrast (WCAG AA+) */
+  html.light body,
+  html.light .bg-navy-950,
+  html.light .bg-navy-950\/95 {
+    background-color: #f1f5f9 !important;
+    color: #0f172a;
+  }
+  html.light header,
+  html.light footer,
+  html.light nav[aria-label="Mobile bottom navigation"] {
+    background-color: rgba(255, 255, 255, 0.96) !important;
+    border-color: #cbd5e1 !important;
+  }
+  html.light .card,
+  html.light .card-hover {
+    background-color: #ffffff !important;
+    background-image: none !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: 0 2px 14px -6px rgba(15, 23, 42, 0.14);
+  }
+  html.light .scoreboard-surface {
+    background-color: #ffffff !important;
+    background-image: linear-gradient(135deg, #ffffff 0%, #f8fafc 58%, #ecfdf5 100%) !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: 0 6px 24px -10px rgba(15, 23, 42, 0.16) !important;
+  }
+  html.light .logo-badge {
+    background-color: #ecfdf5 !important;
+    background-image: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%) !important;
+    border-color: #10b981 !important;
+  }
+  html.light .bg-gradient-to-br.from-navy-900,
+  html.light .bg-gradient-to-br.from-navy-800 {
+    background-image: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%) !important;
+  }
+  html.light .text-white {
+    color: #0f172a !important;
+  }
+  html.light .text-slate-100,
+  html.light .text-slate-200 {
+    color: #1e293b !important;
+  }
+  html.light .text-slate-300,
+  html.light .text-slate-400,
+  html.light .text-slate-500 {
+    color: #475569 !important;
+  }
+  html.light .text-live-glow,
+  html.light .text-emerald-300 {
+    color: #047857 !important;
+  }
+  html.light .text-amber-200,
+  html.light .text-amber-300 {
+    color: #92400e !important;
+  }
+  html.light .text-sky-300,
+  html.light .text-sky-400 {
+    color: #0369a1 !important;
+  }
+  html.light .text-rose-200,
+  html.light .text-rose-300 {
+    color: #9f1239 !important;
+  }
+  html.light .bg-navy-900,
+  html.light .bg-navy-900\/90,
+  html.light .bg-navy-900\/95,
+  html.light .bg-navy-900\/98,
+  html.light .bg-navy-950\/70,
+  html.light .bg-navy-950\/60,
+  html.light .bg-navy-950\/80,
+  html.light .bg-navy-950\/90 {
+    background-color: #f8fafc !important;
+  }
+  html.light .bg-navy-800,
+  html.light .bg-navy-800\/70,
+  html.light .bg-navy-800\/95,
+  html.light .bg-navy-800\/35 {
+    background-color: #e2e8f0 !important;
+  }
+  html.light .bg-amber-500\/10,
+  html.light .bg-amber-500\/15,
+  html.light .bg-amber-500\/20 {
+    background-color: #fef3c7 !important;
+  }
+  html.light .bg-sky-500\/10,
+  html.light .bg-sky-500\/15 {
+    background-color: #e0f2fe !important;
+  }
+  html.light .bg-rose-500\/10,
+  html.light .bg-rose-500\/15 {
+    background-color: #ffe4e6 !important;
+  }
+  html.light .bg-live-bright\/10,
+  html.light .bg-live-bright\/15,
+  html.light .bg-live-bright\/20 {
+    background-color: #d1fae5 !important;
+  }
+  html.light .border-navy-700,
+  html.light .border-navy-700\/80,
+  html.light .border-navy-800,
+  html.light .border-navy-600,
+  html.light .border-navy-600\/60,
+  html.light .border-navy-600\/80,
+  html.light .ring-navy-700,
+  html.light .divide-navy-800 > :not([hidden]) ~ :not([hidden]) {
+    border-color: #cbd5e1 !important;
+    --tw-ring-color: #cbd5e1 !important;
+  }
+  html.light .input-field {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #94a3b8 !important;
+  }
+  html.light .btn-secondary {
+    background-color: #f8fafc !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+  html.light .btn-secondary:hover {
+    background-color: #e2e8f0 !important;
+  }
+  html.light .skeleton-bar {
+    background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+    background-size: 200% 100%;
   }
 }
 
 @layer components {
   .card {
-    @apply rounded-2xl border border-navy-600/60 bg-navy-900/90 shadow-lg shadow-black/25 backdrop-blur-sm;
+    @apply rounded-2xl border border-navy-600/60 bg-navy-900/95 shadow-card backdrop-blur-sm;
   }
 
   .card-hover {
-    @apply card transition-all duration-200 hover:border-live/40 hover:bg-navy-800/90 hover:shadow-live/10;
+    @apply card transition-all duration-200 hover:border-live-bright/45 hover:bg-navy-800/95;
   }
 
   .btn-primary {
@@ -66,10 +215,36 @@
   }
 
   .input-field {
-    @apply min-h-[44px] w-full rounded-xl border border-navy-600 bg-navy-950/80 px-4 py-2.5 text-sm text-slate-100 placeholder-slate-400 outline-none transition-colors focus:border-live-bright focus:ring-2 focus:ring-live-bright/30;
+    @apply min-h-[44px] w-full rounded-xl border border-navy-600 bg-navy-950/90 px-4 py-2.5 text-sm text-slate-100 placeholder-slate-400 outline-none transition-colors focus:border-live-bright focus:ring-2 focus:ring-live-bright/30;
   }
 
   .badge-live {
-    @apply inline-flex items-center gap-1.5 rounded-full border border-live-bright/40 bg-live-bright/15 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wider text-live-glow;
+    @apply inline-flex items-center gap-1.5 rounded-full border border-live-bright/40 bg-live-bright/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-live-glow;
   }
+
+  .skeleton-bar {
+    background: linear-gradient(90deg, rgba(27, 41, 68, 0.75) 25%, rgba(38, 56, 90, 0.95) 50%, rgba(27, 41, 68, 0.75) 75%);
+    background-size: 200% 100%;
+    @apply animate-shimmer rounded-lg;
+  }
+
+  .tab-pill {
+    @apply inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all;
+  }
+
+  .tab-pill-active {
+    @apply tab-pill bg-live-bright text-navy-950 shadow-sm;
+  }
+
+  .tab-pill-idle {
+    @apply tab-pill border border-navy-700 bg-navy-900 text-slate-200 hover:border-navy-500 hover:bg-navy-800 hover:text-white;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

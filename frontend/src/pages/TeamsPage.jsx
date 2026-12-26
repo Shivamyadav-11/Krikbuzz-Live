@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
@@ -21,7 +21,23 @@ const TABS = [
 ];
 
 export default function TeamsPage() {
-  const [tab, setTab] = useState('ipl');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = ['ipl', 't20i', 'test', 'players'].includes(searchParams.get('tab'))
+    ? searchParams.get('tab')
+    : 'ipl';
+  const [tab, setTabState] = useState(initialTab);
+
+  useEffect(() => {
+    const qTab = searchParams.get('tab');
+    if (qTab && ['ipl', 't20i', 'test', 'players'].includes(qTab) && qTab !== tab) {
+      setTabState(qTab);
+    }
+  }, [searchParams, tab]);
+
+  const setTab = (nextTab) => {
+    setTabState(nextTab);
+    setSearchParams({ tab: nextTab }, { replace: true });
+  };
   const [search, setSearch] = useState('');
   const [format, setFormat] = useState('');
   const [country, setCountry] = useState('');

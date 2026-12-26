@@ -15,10 +15,10 @@ export default function CommentaryFeed({ balls = [], maxItems = 40 }) {
   return (
     <div className="card overflow-hidden">
       <div className="flex items-center justify-between border-b border-navy-700 px-5 py-3.5">
-        <h3 className="flex items-center gap-2 text-sm font-bold text-white">
-          <Sparkles className="h-4 w-4 text-live-glow" />
+        <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+          <Sparkles className="h-4 w-4 text-live-glow" aria-hidden="true" />
           Ball-by-Ball Commentary
-        </h3>
+        </h2>
         <span className="text-xs text-slate-400">{balls.length} deliveries</span>
       </div>
       <div className="max-h-[540px] divide-y divide-navy-800 overflow-y-auto">
@@ -48,7 +48,7 @@ export default function CommentaryFeed({ balls = [], maxItems = 40 }) {
                   <span className="font-semibold text-slate-300">
                     {ball.bowler} to <span className="text-white">{ball.batsman}</span>
                   </span>
-                  <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                  <div className="flex items-center gap-2 text-[11px] text-slate-400">
                     {ball.aiEnhanced && (
                       <span className="rounded bg-live-bright/10 px-1.5 py-0.5 font-semibold text-live-glow">
                         AI

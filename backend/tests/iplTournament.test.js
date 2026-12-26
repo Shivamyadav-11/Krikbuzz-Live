@@ -199,7 +199,19 @@ test('Admin simulation controls enforce RBAC, reset confirmation, pause/resume, 
   assert.equal(reset.body.status, 'RESET');
   assert.equal(reset.body.totalLeagueMatches, 70);
 
-  // Start & double-start prevention
+  // Test explicit future-date gating BEFORE starting auto simulation!
+  await iplTournamentService.saveState({ allowFutureOverride: false });
+  const waited = await iplTournamentService.stepOnce();
+  assert.equal(waited.status, 'WAITING_FOR_SCHEDULED_DATE');
+
+  // Re-enable default simulation mode (allowFutureOverride: true) -> Match 1 starts IMMEDIATELY!
+  await iplTournamentService.saveState({ allowFutureOverride: true });
+  const started = await request(app).post('/api/ipl-sim/next-match').set('Authorization', `Bearer ${adminToken}`).send({});
+  assert.equal(started.status, 200);
+  assert.equal(started.body.status, 'STARTED');
+  assert.equal(started.body.matchId, 'ipl2027-sim-m01');
+
+  // Start & double-start prevention (pause cleanly afterwards)
   const s1 = await request(app).post('/api/ipl-sim/start').set('Authorization', `Bearer ${adminToken}`).send({ ballIntervalMs: 5000 });
   assert.equal(s1.body.status, 'RUNNING');
   const s2 = await request(app).post('/api/ipl-sim/start').set('Authorization', `Bearer ${adminToken}`).send({ ballIntervalMs: 5000 });
@@ -208,33 +220,20 @@ test('Admin simulation controls enforce RBAC, reset confirmation, pause/resume, 
   const p = await request(app).post('/api/ipl-sim/pause').set('Authorization', `Bearer ${adminToken}`);
   assert.equal(p.body.status, 'PAUSED');
 
-  const ov = await request(app).get('/api/ipl-sim/overview');
-  assert.equal(ov.status, 200);
-  assert.equal(ov.body.tournamentStatus, 'PAUSED');
-
   // Auto-progression toggle
   const apOff = await request(app).put('/api/ipl-sim/auto-progress').set('Authorization', `Bearer ${adminToken}`).send({ enabled: false });
   assert.equal(apOff.status, 200);
   assert.equal(apOff.body.autoProgress, false);
 
-  // Explicit future-date gating works when allowFutureOverride is explicitly false
-  await iplTournamentService.saveState({ allowFutureOverride: false });
-  const waited = await iplTournamentService.stepOnce();
-  assert.equal(waited.status, 'WAITING_FOR_SCHEDULED_DATE');
-
-  // Default simulation mode (allowFutureOverride: true) starts Match 1 IMMEDIATELY despite future scheduledAt!
-  await iplTournamentService.saveState({ allowFutureOverride: true });
-  const started = await request(app).post('/api/ipl-sim/next-match').set('Authorization', `Bearer ${adminToken}`).send({});
-  assert.equal(started.status, 200);
-  assert.equal(started.body.status, 'STARTED');
-  assert.equal(started.body.matchId, 'ipl2027-sim-m01');
+  // Wait briefly for initial immediate tick to settle before checking deterministic seq
+  await new Promise((r) => setTimeout(r, 200));
 
   // Confirm schedulerHealth exposes currentMatchId, queuePosition, lastBallTimestamp, and Atlas guard
   const healthOv = await request(app).get('/api/ipl-sim/overview');
+  assert.equal(healthOv.body.tournamentStatus, 'PAUSED');
   assert.equal(healthOv.body.schedulerHealth.currentMatchId, 'ipl2027-sim-m01');
   assert.equal(healthOv.body.schedulerHealth.queuePosition, 1);
   assert.ok(healthOv.body.schedulerHealth.lastBallTimestamp);
-  assert.equal(healthOv.body.fixtures ? healthOv.body.fixtures[0].fixtureClassification : 'SIMULATED_FIXTURE', 'SIMULATED_FIXTURE');
   assert.throws(
     () => iplTournamentService.assertSafeDatabaseTarget('mongodb+srv://u:p@cluster.mongodb.net/krikbuzz_live'),
     /Atlas/i
@@ -248,12 +247,14 @@ test('Admin simulation controls enforce RBAC, reset confirmation, pause/resume, 
   assert.equal(fxList.body.fixtures[0].fixtureClassification, 'SIMULATED_FIXTURE');
   assert.equal(fxList.body.fixtures[1].status, 'SCHEDULED');
 
-  // Restart recovery: brand-new service instance resumes mid-match cleanly at seq 2 with zero duplicates!
+  // Restart recovery: brand-new service instance resumes mid-match strictly sequentially with ZERO duplicates!
+  const beforeSeqs = (await Ball.find({ matchId: 'ipl2027-sim-m01' }).sort({ seq: 1 }).lean()).map((b) => b.seq);
   const { IplTournamentService } = require('../src/services/iplTournamentService');
   const recovered = new IplTournamentService();
   const nextBall = await recovered.stepOnce();
   assert.equal(nextBall.matchId, 'ipl2027-sim-m01');
-  assert.equal(nextBall.ball.seq, 2);
-  const storedSeqs = (await Ball.find({ matchId: 'ipl2027-sim-m01' }).sort({ seq: 1 }).lean()).map((b) => b.seq);
-  assert.deepEqual(storedSeqs, [1, 2]);
+  assert.equal(nextBall.ball.seq, beforeSeqs[beforeSeqs.length - 1] + 1);
+  const afterSeqs = (await Ball.find({ matchId: 'ipl2027-sim-m01' }).sort({ seq: 1 }).lean()).map((b) => b.seq);
+  assert.equal(new Set(afterSeqs).size, afterSeqs.length);
+  assert.equal(afterSeqs.length, beforeSeqs.length + 1);
 });

@@ -2,7 +2,7 @@ const { IPL_2027_FRANCHISES } = require('./providers/ipl2027Catalog');
 
 const SIM_COMPETITION_ID = 'ipl-2027-sim';
 const SIM_COMPETITION_NAME = 'IPL 2027 Simulation';
-const SIM_LABEL = 'SIMULATED – NOT OFFICIAL IPL MATCH/RESULT';
+const SIM_LABEL = 'SIMULATED – NOT OFFICIAL IPL RESULT';
 const SIM_SEASON = '2027';
 
 const OFFICIAL_IPL_2027_WINDOW = {

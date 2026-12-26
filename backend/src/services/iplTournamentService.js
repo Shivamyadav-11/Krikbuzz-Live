@@ -55,9 +55,10 @@ class IplTournamentService {
       process.env.ALLOW_ATLAS_IPL_SIM !== 'true' &&
       (/mongodb\.net/i.test(host) || /mongodb\.net/i.test(uri) || /^mongodb\+srv:\/\//i.test(uri))
     ) {
-      throw new Error(
-        'Safety block: Refusing to run IPL simulation writes against MongoDB Atlas. Use an isolated local/test database or set ALLOW_ATLAS_IPL_SIM=true explicitly.'
-      );
+      const msg =
+        'Safety block: Refusing to run IPL simulation writes against MongoDB Atlas. Use an isolated local/test database or set ALLOW_ATLAS_IPL_SIM=true explicitly.';
+      this.lastError = msg;
+      throw new Error(msg);
     }
   }
 
@@ -223,7 +224,7 @@ class IplTournamentService {
     );
   }
 
-  async createLiveMatchRecord(fx) {
+  async createLiveMatchRecord(fx, maxOvers = 20) {
     const franchiseA = FRANCHISE_MAP.get(fx.teamA.teamId);
     const franchiseB = FRANCHISE_MAP.get(fx.teamB.teamId);
     const lineupA = buildLineupFromVerifiedSquad(franchiseA);
@@ -257,7 +258,7 @@ class IplTournamentService {
       isDemo: true,
       sourceType: 'SIMULATED',
       metadata: {
-        maxOvers: 20,
+        maxOvers: Math.max(1, Math.min(20, Number(maxOvers) || 20)),
         oversDisplay: '0.0',
         runRate: 0,
         competitionId: SIM_COMPETITION_ID,
@@ -711,7 +712,7 @@ class IplTournamentService {
           return { status: 'ALREADY_CLAIMED', message: 'Another runner already claimed the next match.' };
         }
 
-        await this.createLiveMatchRecord(activeFx);
+        await this.createLiveMatchRecord(activeFx, meta.maxOvers || 20);
         const loc = this.findFixture(meta, activeFx.matchId);
         const nextFxs = [...(meta.fixtures || [])];
         const nextPos = [...(meta.playoffs || [])];
@@ -899,9 +900,10 @@ class IplTournamentService {
 
   scheduleTimer(intervalMs) {
     this.stopTimer();
-    const safeMs = Math.max(200, Math.min(10000, Number(intervalMs) || DEFAULT_BALL_INTERVAL_MS));
+    const safeMs = Math.max(10, Math.min(10000, Number(intervalMs) || DEFAULT_BALL_INTERVAL_MS));
     this.timer = setInterval(() => {
       this.stepOnce().catch((err) => {
+        this.lastError = err.message;
         console.error('[IPL-SIM] Tick error:', err.message);
       });
     }, safeMs);
@@ -915,7 +917,7 @@ class IplTournamentService {
     }
   }
 
-  async startTournament({ ballIntervalMs, allowFutureOverride, autoProgress } = {}) {
+  async startTournament({ ballIntervalMs, maxOvers, allowFutureOverride, autoProgress, minIntervalMs = 200 } = {}) {
     this.assertSafeDatabaseTarget();
     if (process.env.NODE_ENV === 'production' && process.env.IPL_SIM_ALLOW_PROD !== 'true') {
       return {
@@ -937,7 +939,8 @@ class IplTournamentService {
       return { status: 'COMPLETED', message: 'Tournament already completed. Reset simulation to run again.' };
     }
 
-    const intervalMs = Math.max(200, Math.min(10000, Number(ballIntervalMs || meta.ballIntervalMs) || DEFAULT_BALL_INTERVAL_MS));
+    const intervalMs = Math.max(minIntervalMs, Math.min(10000, Number(ballIntervalMs || meta.ballIntervalMs) || DEFAULT_BALL_INTERVAL_MS));
+    const safeMaxOvers = Math.max(1, Math.min(20, Number(maxOvers || meta.maxOvers) || 20));
     const nextAutoProgress = typeof autoProgress === 'boolean' ? autoProgress : meta.autoProgress !== false;
     // Default TRUE in simulation mode so matches start immediately regardless of future scheduled display date
     const nextAllowFuture = typeof allowFutureOverride === 'boolean' ? allowFutureOverride : meta.allowFutureOverride !== false;
@@ -945,20 +948,29 @@ class IplTournamentService {
       {
         tournamentStatus: 'RUNNING',
         ballIntervalMs: intervalMs,
+        maxOvers: safeMaxOvers,
         autoProgress: nextAutoProgress,
         allowFutureOverride: nextAllowFuture,
       },
       'LIVE',
-      `Tournament simulation STARTED (ball interval: ${intervalMs}ms, autoProgress: ${nextAutoProgress}, futureOverride: ${nextAllowFuture}).`
+      `Tournament simulation STARTED (ball interval: ${intervalMs}ms, maxOvers: ${safeMaxOvers}, autoProgress: ${nextAutoProgress}, futureOverride: ${nextAllowFuture}).`
     );
     this.scheduleTimer(intervalMs);
+    // Immediately execute first tick so Match 1 becomes LIVE without waiting one full interval
+    setImmediate(() => {
+      this.stepOnce().catch((err) => {
+        this.lastError = err.message;
+        console.error('[IPL-SIM] Initial tick error:', err.message);
+      });
+    });
     this.emit('tournament_status', {
       status: 'RUNNING',
       ballIntervalMs: intervalMs,
+      maxOvers: safeMaxOvers,
       autoProgress: nextAutoProgress,
       allowFutureOverride: nextAllowFuture,
     });
-    return { status: 'RUNNING', ballIntervalMs: intervalMs, autoProgress: nextAutoProgress, allowFutureOverride: nextAllowFuture, lockBackend: lock.backend };
+    return { status: 'RUNNING', ballIntervalMs: intervalMs, maxOvers: safeMaxOvers, autoProgress: nextAutoProgress, allowFutureOverride: nextAllowFuture, lockBackend: lock.backend };
   }
 
   async setAutoProgress(enabled) {

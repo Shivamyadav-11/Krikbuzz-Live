@@ -1,0 +1,133 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const mongoose = require('mongoose');
+const request = require('supertest');
+const { WebSocket } = require('ws');
+
+const TEST_DB_URI = 'mongodb://127.0.0.1:27017/krikbuzz_live_ipl_e2e_test';
+
+const createApp = require('../src/app');
+const { initWebSocketServer, closeWebSocketServer } = require('../src/sockets/wsServer');
+const iplTournamentService = require('../src/services/iplTournamentService');
+const Ball = require('../src/models/Ball');
+const { getTotalBallRuns } = require('../src/services/scoringEngine');
+
+let httpServer;
+let baseUrl;
+let wsUrl;
+
+test.before(async () => {
+  process.env.JWT_SECRET = 'test_jwt_secret_for_ipl_e2e_suite_at_least_32_chars';
+  await mongoose.connect(TEST_DB_URI, { serverSelectionTimeoutMS: 5000 });
+  await mongoose.connection.dropDatabase();
+
+  const app = createApp();
+  httpServer = http.createServer(app);
+  await initWebSocketServer(httpServer);
+  await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = httpServer.address();
+  baseUrl = `http://127.0.0.1:${port}`;
+  wsUrl = `ws://127.0.0.1:${port}/ws?matchId=ipl-2027-sim`;
+});
+
+test.after(async () => {
+  iplTournamentService.stopTimer();
+  await closeWebSocketServer();
+  if (httpServer) await new Promise((resolve) => httpServer.close(() => resolve()));
+  await mongoose.connection.dropDatabase();
+  await mongoose.disconnect();
+});
+
+test('E2E Acceptance: real timer + real ws automatically runs M1 -> completes -> updates points -> starts M2', async () => {
+  const events = [];
+  const ws = new WebSocket(wsUrl);
+  await new Promise((resolve, reject) => {
+    ws.once('open', resolve);
+    ws.once('error', reject);
+  });
+  ws.on('message', (raw) => {
+    try {
+      events.push(JSON.parse(String(raw)));
+    } catch {
+      // ignore
+    }
+  });
+
+  // Start REAL background timer (no manual stepOnce calls!)
+  const startRes = await iplTournamentService.startTournament({
+    ballIntervalMs: 25,
+    minIntervalMs: 10,
+    maxOvers: 2,
+    allowFutureOverride: true,
+    autoProgress: true,
+  });
+  assert.equal(startRes.status, 'RUNNING');
+
+  // Wait up to 20s until M1 completes AND M2 generates at least 2 balls automatically
+  const deadline = Date.now() + 20000;
+  let m1Completed = false;
+  let m2BallCount = 0;
+  while (Date.now() < deadline) {
+    m1Completed = events.some((e) => e.type === 'match_completed' && e.matchId === 'ipl2027-sim-m01');
+    m2BallCount = await Ball.countDocuments({ matchId: 'ipl2027-sim-m02' });
+    if (m1Completed && m2BallCount >= 2) break;
+    await new Promise((r) => setTimeout(r, 80));
+  }
+
+  await iplTournamentService.pauseSimulation();
+  ws.close();
+
+  assert.ok(m1Completed, 'Match 1 must complete automatically via real timer');
+  assert.ok(m2BallCount >= 2, `Match 2 must start automatically and generate balls (got ${m2BallCount})`);
+
+  const ovRes = await request(baseUrl).get('/api/ipl-sim/overview');
+  assert.equal(ovRes.status, 200);
+  const ov = ovRes.body;
+
+  // All 70 league fixtures stay visible in calendar/schedule
+  const fxRes = await request(baseUrl).get('/api/ipl-sim/fixtures').query({ stage: 'league' });
+  assert.equal(fxRes.body.fixtures.length, 70);
+
+  const m1Fx = fxRes.body.fixtures.find((f) => f.matchId === 'ipl2027-sim-m01');
+  const m2Fx = fxRes.body.fixtures.find((f) => f.matchId === 'ipl2027-sim-m02');
+  const liveFixtures = fxRes.body.fixtures.filter((f) => f.status === 'LIVE');
+
+  assert.equal(m1Fx.status, 'COMPLETED');
+  assert.equal(m2Fx.status, 'LIVE');
+  assert.equal(liveFixtures.length, 1, 'Exactly ONE fixture may be LIVE at a time');
+  assert.ok(m1Fx.simulationStartedAt, 'M1 simulationStartedAt recorded separately from scheduledAt');
+
+  // Verify ball-by-ball integrity for M1
+  const m1Balls = await Ball.find({ matchId: 'ipl2027-sim-m01' }).sort({ seq: 1 }).lean();
+  const m1Seqs = m1Balls.map((b) => b.seq);
+  assert.equal(new Set(m1Seqs).size, m1Seqs.length, 'Zero duplicate seqs in M1');
+  const inn1Sum = m1Balls.filter((b) => b.innings === 1).reduce((s, b) => s + getTotalBallRuns(b), 0);
+  const inn2Sum = m1Balls.filter((b) => b.innings === 2).reduce((s, b) => s + getTotalBallRuns(b), 0);
+  assert.equal(inn1Sum, m1Fx.currentScore.scores[0].runs);
+  assert.equal(inn2Sum, m1Fx.currentScore.scores[1].runs);
+
+  // Verify Points Table updated after M1 completion (exactly 2 total played entries)
+  assert.equal(ov.pointsTable.completedLeagueMatches, 1);
+  assert.equal(ov.pointsTable.standings.reduce((s, r) => s + r.played, 0), 2);
+
+  // Verify real WebSocket event stream delivered live events
+  const eventTypes = new Set(events.map((e) => e.type));
+  assert.ok(eventTypes.has('match_started'), 'WS received match_started');
+  assert.ok(eventTypes.has('ball'), 'WS received ball');
+  assert.ok(eventTypes.has('match_completed'), 'WS received match_completed');
+  assert.ok(eventTypes.has('points_table_updated'), 'WS received points_table_updated');
+
+  console.log('[E2E ACCEPTANCE]', JSON.stringify({
+    firstMatchId: m1Fx.matchId,
+    firstMatchScore: m1Fx.currentScore.summary,
+    firstMatchResult: m1Fx.result.description,
+    m1PersistedBalls: m1Balls.length,
+    pointsTableCompletedLeague: ov.pointsTable.completedLeagueMatches,
+    secondMatchId: m2Fx.matchId,
+    secondMatchStatus: m2Fx.status,
+    m2PersistedBalls: m2BallCount,
+    liveFixturesCount: liveFixtures.length,
+    wsEventsReceived: events.length,
+  }));
+});

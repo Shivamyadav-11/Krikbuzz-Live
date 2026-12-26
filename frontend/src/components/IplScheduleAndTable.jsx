@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
-  ArrowRight,
+  AlertCircle,
   CalendarDays,
   CheckCircle2,
   ClipboardList,
@@ -13,30 +13,22 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { cricketAPI, iplSimAPI, WS_BASE } from '../api/client';
+import { iplSimAPI, WS_BASE } from '../api/client';
 import { MatchCardSkeleton } from './SkeletonLoader';
 
-const SIM_BADGE = 'SIMULATED – NOT OFFICIAL IPL MATCH/RESULT';
+const SIM_BADGE = 'SIMULATED – NOT OFFICIAL IPL RESULT';
 
-function formatIst(dateStr, confirmed = true) {
-  if (!dateStr) return 'Date TBC';
+function formatDate(dateStr) {
+  if (!dateStr) return 'TBA';
   const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return 'Date TBC';
-  const datePart = new Intl.DateTimeFormat('en-IN', {
+  if (Number.isNaN(d.getTime())) return 'TBA';
+  return new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata',
     weekday: 'short',
     day: '2-digit',
     month: 'short',
     year: 'numeric',
   }).format(d);
-  if (!confirmed) return `${datePart} • Time TBC`;
-  const timePart = new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-  }).format(d);
-  return `${datePart} • ${timePart} IST`;
 }
 
 function TeamBadge({ team }) {
@@ -60,36 +52,35 @@ function TeamBadge({ team }) {
   );
 }
 
-function IplScheduleCard({ match, group, isSimulated, onOpenDetail }) {
+function IplMatchCard({ match, group, onOpenDetail }) {
   const scores = Array.isArray(match.currentScore?.scores) ? match.currentScore.scores : [];
   const matchId = match.matchId || match.fixtureId;
   const venueText = [match.venue, match.city].filter(Boolean).join(', ');
-  const dateVal = match.startTimeUtc || match.scheduledAt;
+  const isLive = group === 'LIVE';
+  const isCompleted = group === 'COMPLETED';
 
   return (
     <article className="card flex flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="truncate text-[11px] font-bold uppercase tracking-wider text-live-glow">
-            {match.matchNumber ? `Match ${match.matchNumber}` : match.competitionName || 'IPL 2027'}
+            {match.matchNumber ? `Match ${match.matchNumber}` : 'IPL 2027'}
             {match.stage && match.stage !== 'League' ? ` • ${match.stage}` : ''}
           </span>
-          {isSimulated && (
-            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-300">
-              {SIM_BADGE}
-            </span>
-          )}
+          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-300">
+            {SIM_BADGE}
+          </span>
         </div>
         <span
           className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-            group === 'LIVE'
+            isLive
               ? 'bg-live-bright/20 text-live-glow'
-              : group === 'COMPLETED'
+              : isCompleted
                 ? 'bg-slate-600/25 text-slate-200'
                 : 'bg-sky-500/15 text-sky-300'
           }`}
         >
-          {group === 'LIVE' && (
+          {isLive && (
             <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-live-bright animate-pulse-live" />
           )}
           {String(match.status || group).replace('_', ' ')}
@@ -103,7 +94,7 @@ function IplScheduleCard({ match, group, isSimulated, onOpenDetail }) {
               <TeamBadge team={team} />
               <span className="truncate text-sm font-bold text-white">{team?.name || 'TBD'}</span>
             </div>
-            {(group === 'LIVE' || group === 'COMPLETED') && scores[idx] ? (
+            {(isLive || isCompleted) && scores[idx] ? (
               <span className="shrink-0 font-mono text-sm font-extrabold text-live-glow">
                 {scores[idx].runs}/{scores[idx].wickets}
                 <span className="ml-1 text-[11px] font-medium text-slate-400">
@@ -115,7 +106,7 @@ function IplScheduleCard({ match, group, isSimulated, onOpenDetail }) {
         ))}
       </div>
 
-      {group === 'COMPLETED' && match.result?.description && (
+      {isCompleted && match.result?.description && (
         <div className="rounded-lg bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300">
           {match.result.description}
         </div>
@@ -124,125 +115,88 @@ function IplScheduleCard({ match, group, isSimulated, onOpenDetail }) {
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
         <span className="inline-flex min-w-0 items-center gap-1 truncate">
           <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate">{venueText || 'Venue TBC'}</span>
+          <span className="truncate">{venueText || 'Venue TBA'}</span>
         </span>
         <span className="shrink-0 font-medium text-slate-300">
-          {formatIst(dateVal, isSimulated ? true : match.startTimeConfirmed)}
+          {formatDate(match.scheduledAt || match.startTimeUtc)}
         </span>
       </div>
 
       <div className="flex flex-wrap gap-2 pt-1">
-        {isSimulated ? (
-          <>
-            <button
-              type="button"
-              disabled={group === 'UPCOMING'}
-              onClick={() => onOpenDetail(matchId, 'centre')}
-              className="btn-primary !min-h-[36px] !px-3 !py-1.5 !text-xs disabled:opacity-40"
-            >
-              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-              Match Centre
-            </button>
-            <button
-              type="button"
-              disabled={group === 'UPCOMING'}
-              onClick={() => onOpenDetail(matchId, 'scorecard')}
-              className="btn-secondary !min-h-[36px] !px-3 !py-1.5 !text-xs disabled:opacity-40"
-            >
-              <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
-              Scorecard
-            </button>
-          </>
-        ) : (
-          <>
-            <Link
-              to={`/match/${encodeURIComponent(matchId)}`}
-              className="btn-primary !min-h-[36px] !px-3 !py-1.5 !text-xs"
-            >
-              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-              Match Centre
-            </Link>
-            <Link
-              to={`/match/${encodeURIComponent(matchId)}/scorecard`}
-              className="btn-secondary !min-h-[36px] !px-3 !py-1.5 !text-xs"
-            >
-              <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
-              Scorecard
-            </Link>
-          </>
-        )}
+        <button
+          type="button"
+          disabled={group === 'UPCOMING'}
+          onClick={() => onOpenDetail(matchId, 'centre')}
+          className="btn-primary !min-h-[36px] !px-3 !py-1.5 !text-xs disabled:opacity-40"
+        >
+          <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+          Match Centre
+        </button>
+        <button
+          type="button"
+          disabled={group === 'UPCOMING'}
+          onClick={() => onOpenDetail(matchId, 'scorecard')}
+          className="btn-secondary !min-h-[36px] !px-3 !py-1.5 !text-xs disabled:opacity-40"
+        >
+          <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+          Scorecard
+        </button>
       </div>
     </article>
   );
 }
 
-export default function IplScheduleAndTable({
-  season = '2027',
-  officialMatches = [],
-  officialTeams = [],
-  officialLoading = false,
-  officialError = '',
-  onRetryOfficial,
-}) {
-  const [mode, setMode] = useState('official'); // 'official' | 'simulated'
-  const [officialTable, setOfficialTable] = useState(null);
-  const [simFixtures, setSimFixtures] = useState([]);
-  const [simTable, setSimTable] = useState(null);
-  const [simHealth, setSimHealth] = useState(null);
-  const [simLoading, setSimLoading] = useState(false);
-  const [simError, setSimError] = useState('');
+/**
+ * Single Unified IPL 2027 Matches Page (NO Official/Simulated mode switch).
+ * Left column (~60%): Live, Upcoming & Completed IPL Schedule (stays visible while matches run).
+ * Right column (~40%): Sticky IPL Points Table for all 10 franchises, updating live via WebSocket.
+ */
+export default function IplScheduleAndTable({ officialTeams = [] }) {
+  const [fixtures, setFixtures] = useState([]);
+  const [overview, setOverview] = useState(null);
+  const [tableData, setTableData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [showAllUpcoming, setShowAllUpcoming] = useState(false);
   const [detail, setDetail] = useState(null);
   const [detailMode, setDetailMode] = useState('centre');
 
-  const loadOfficialTable = useCallback(async () => {
+  const loadAll = useCallback(async () => {
     try {
-      const res = await cricketAPI.iplPointsTable(season || '2027');
-      setOfficialTable(res);
-    } catch {
-      // Keep officialMatches error primary
-    }
-  }, [season]);
-
-  const loadSim = useCallback(async () => {
-    setSimLoading(true);
-    setSimError('');
-    try {
-      const [fxRes, ptsRes, ovRes] = await Promise.all([
+      const [ovRes, fxRes, ptsRes] = await Promise.all([
+        iplSimAPI.overview(),
         iplSimAPI.fixtures({ stage: 'all' }),
         iplSimAPI.pointsTable(),
-        iplSimAPI.overview().catch(() => null),
       ]);
-      setSimFixtures(fxRes?.fixtures || []);
-      setSimTable(ptsRes);
-      setSimHealth(ovRes?.schedulerHealth || null);
+      setOverview(ovRes);
+      setFixtures(Array.isArray(fxRes?.fixtures) ? fxRes.fixtures : []);
+      setTableData(ptsRes);
+      setError('');
     } catch (err) {
-      setSimError(err.friendlyMessage || 'Failed to load simulated IPL fixtures.');
+      setError(err.friendlyMessage || 'Failed to load IPL schedule and points table.');
     } finally {
-      setSimLoading(false);
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadOfficialTable();
-  }, [loadOfficialTable]);
+    loadAll();
+  }, [loadAll]);
 
+  // Real-time updates via existing plain WebSocket (/ws?matchId=ipl-2027-sim)
   useEffect(() => {
-    if (mode === 'simulated') {
-      loadSim();
-    }
-  }, [mode, loadSim]);
-
-  // Live updates via existing plain WebSocket (/ws?matchId=ipl-2027-sim)
-  useEffect(() => {
-    if (mode !== 'simulated') return;
     const wsUrl = WS_BASE.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws?matchId=ipl-2027-sim';
     let socket;
     let closed = false;
     try {
       socket = new WebSocket(wsUrl);
       socket.onmessage = () => {
-        if (!closed) loadSim();
+        if (!closed) {
+          loadAll();
+          if (detail?.match?.matchId) {
+            iplSimAPI.match(detail.match.matchId).then(setDetail).catch(() => {});
+          }
+        }
       };
     } catch {
       // Optional when WS unavailable
@@ -255,37 +209,51 @@ export default function IplScheduleAndTable({
         // Ignore
       }
     };
-  }, [mode, loadSim]);
+  }, [loadAll, detail?.match?.matchId]);
 
-  const openSimDetail = async (matchId, tabMode) => {
+  const openDetail = async (matchId, mode) => {
     try {
       const res = await iplSimAPI.match(matchId);
       setDetail(res);
-      setDetailMode(tabMode);
+      setDetailMode(mode);
     } catch {
-      // Match not started yet
+      // Match has not started yet
     }
   };
 
-  const isSimulated = mode === 'simulated';
-  const activeMatches = isSimulated ? simFixtures : officialMatches;
-  const activeLoading = isSimulated ? simLoading : officialLoading;
-  const activeError = isSimulated ? simError : officialError;
+  // Overlay live score from overview.liveMatch onto the LIVE fixture card
+  const liveMatchDoc = overview?.liveMatch || null;
+  const enrichedFixtures = fixtures.map((fx) => {
+    if (liveMatchDoc && fx.matchId === liveMatchDoc.matchId && fx.status === 'LIVE') {
+      return {
+        ...fx,
+        currentScore: {
+          scores: [
+            {
+              inning: fx.teamA.shortName,
+              runs: liveMatchDoc.score,
+              wickets: liveMatchDoc.wickets,
+              overs: liveMatchDoc.metadata?.oversDisplay || '0.0',
+            },
+          ],
+        },
+      };
+    }
+    return fx;
+  });
 
-  const liveMatches = activeMatches.filter((m) =>
+  const liveMatches = enrichedFixtures.filter((m) =>
     ['LIVE', 'INNINGS_BREAK', 'DELAYED', 'INTERRUPTED'].includes(m.status)
   );
-  const upcomingMatches = activeMatches.filter((m) =>
+  const upcomingMatches = enrichedFixtures.filter((m) =>
     ['UPCOMING', 'SCHEDULED', 'POSTPONED'].includes(m.status)
   );
-  const completedMatches = activeMatches.filter((m) =>
+  const completedMatches = enrichedFixtures.filter((m) =>
     ['COMPLETED', 'ABANDONED', 'CANCELLED'].includes(m.status)
   );
 
-  // Build all 10 IPL franchises for Points Table even before matches start
-  const tableData = isSimulated ? simTable : officialTable;
-  const hasRealStandings = Boolean(tableData?.hasMatches && tableData?.standings?.length > 0);
-  const displayRows = hasRealStandings
+  const hasStandings = Boolean(tableData?.standings?.length > 0);
+  const displayRows = hasStandings
     ? tableData.standings
     : (officialTeams || []).map((t, idx) => ({
         position: idx + 1,
@@ -302,63 +270,93 @@ export default function IplScheduleAndTable({
         nrrDisplay: '0.000',
       }));
 
+  const health = overview?.schedulerHealth || null;
+
   return (
     <div className="space-y-4">
-      {/* Mode toggle: Official vs Simulated (Dev) */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-navy-700 bg-navy-900 p-1">
-          <button
-            type="button"
-            onClick={() => setMode('official')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-              !isSimulated ? 'bg-live-bright text-navy-950' : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            Official IPL {season || '2027'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('simulated')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-              isSimulated ? 'bg-amber-400 text-navy-950' : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            Simulated IPL (Dev)
-          </button>
-        </div>
-
-        {isSimulated && (
-          <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-amber-300">
+      {/* Transparent Classification & Official Schedule Notice */}
+      <div className="card flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-black uppercase text-amber-300">
             {SIM_BADGE}
           </span>
-        )}
+          <span className="text-slate-300">
+            Full official BCCI match-by-match IPL 2027 schedule not yet announced (window: Mar 27 – May 30, 2027 • Opening venue: M. Chinnaswamy Stadium, Bengaluru).
+          </span>
+        </div>
+        <a
+          href="https://www.iplt20.com"
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex shrink-0 items-center gap-1 font-semibold text-live-glow hover:underline"
+        >
+          iplt20.com
+          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+        </a>
       </div>
 
-      {isSimulated && simHealth && (
+      {/* Live Scheduler Health Bar */}
+      {health && (
         <div className="card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-[11px] text-slate-300">
           <div className="flex flex-wrap items-center gap-3">
             <span>
-              Scheduler: <strong className={simHealth.running ? 'text-live-glow' : 'text-amber-300'}>{simHealth.status}</strong>
+              Scheduler:{' '}
+              <strong className={health.running ? 'text-live-glow' : 'text-amber-300'}>
+                {health.status}
+              </strong>
             </span>
             <span>
-              Current Match: <strong className="font-mono text-white">{simHealth.currentMatchId || 'None'}</strong>
+              Current Match:{' '}
+              <strong className="font-mono text-white">{health.currentMatchId || 'None'}</strong>
             </span>
             <span>
-              Queue: <strong className="text-white">{simHealth.queuePosition}/{simHealth.totalQueue}</strong>
+              Queue:{' '}
+              <strong className="text-white">
+                {health.queuePosition}/{health.totalQueue}
+              </strong>
             </span>
             <span>
-              Interval: <strong className="text-white">{Math.round((simHealth.ballIntervalMs || 3000) / 1000)}s/ball</strong>
+              Interval:{' '}
+              <strong className="text-white">
+                {Math.round((health.ballIntervalMs || 3000) / 1000)}s/ball
+              </strong>
             </span>
+            {health.lastBallTimestamp && (
+              <span>
+                Last Ball:{' '}
+                <strong className="text-white">
+                  {new Date(health.lastBallTimestamp).toLocaleTimeString('en-IN', {
+                    timeZone: 'Asia/Kolkata',
+                  })}
+                </strong>
+              </span>
+            )}
           </div>
-          {simHealth.lastError && (
-            <span className="font-semibold text-rose-300">Error: {simHealth.lastError}</span>
+          {health.lastError && (
+            <span className="font-semibold text-rose-300">Error: {health.lastError}</span>
           )}
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
+        >
+          <span className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {error}
+          </span>
+          <button type="button" onClick={loadAll} className="btn-secondary !px-3 !text-xs">
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </button>
         </div>
       )}
 
       {/* Side-by-side 60% / 40% Desktop Layout */}
       <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">
-        {/* LEFT COLUMN (~60%): IPL MATCH SCHEDULE */}
+        {/* LEFT COLUMN (~60%): UNIFIED IPL SCHEDULE & CALENDAR */}
         <section aria-label="IPL Match Schedule" className="space-y-6">
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-lg font-black text-white">
@@ -366,25 +364,11 @@ export default function IplScheduleAndTable({
               IPL Match Schedule
             </h2>
             <span className="text-xs text-slate-400">
-              {activeMatches.length} match{activeMatches.length === 1 ? '' : 'es'}
+              {enrichedFixtures.length} fixtures • LIVE ({liveMatches.length}) • UPCOMING ({upcomingMatches.length}) • COMPLETED ({completedMatches.length})
             </span>
           </div>
 
-          {activeError && (
-            <div role="alert" className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-              <span>{activeError}</span>
-              <button
-                type="button"
-                onClick={() => (isSimulated ? loadSim() : onRetryOfficial?.())}
-                className="btn-secondary !px-3 !text-xs"
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Retry
-              </button>
-            </div>
-          )}
-
-          {activeLoading ? (
+          {loading ? (
             <div className="space-y-4">
               <MatchCardSkeleton />
               <MatchCardSkeleton />
@@ -400,18 +384,12 @@ export default function IplScheduleAndTable({
                 {liveMatches.length > 0 ? (
                   <div className="space-y-3">
                     {liveMatches.map((m) => (
-                      <IplScheduleCard
-                        key={m.matchId || m.fixtureId}
-                        match={m}
-                        group="LIVE"
-                        isSimulated={isSimulated}
-                        onOpenDetail={openSimDetail}
-                      />
+                      <IplMatchCard key={m.matchId} match={m} group="LIVE" onOpenDetail={openDetail} />
                     ))}
                   </div>
                 ) : (
                   <div className="card p-5 text-xs text-slate-300">
-                    No IPL matches are currently live.
+                    No IPL match is currently live. Start the backend scheduler on a local non-Atlas database (or click Start Auto in Admin Dashboard).
                   </div>
                 )}
               </div>
@@ -425,13 +403,7 @@ export default function IplScheduleAndTable({
                 {upcomingMatches.length > 0 ? (
                   <div className="space-y-3">
                     {(showAllUpcoming ? upcomingMatches : upcomingMatches.slice(0, 12)).map((m) => (
-                      <IplScheduleCard
-                        key={m.matchId || m.fixtureId}
-                        match={m}
-                        group="UPCOMING"
-                        isSimulated={isSimulated}
-                        onOpenDetail={openSimDetail}
-                      />
+                      <IplMatchCard key={m.matchId} match={m} group="UPCOMING" onOpenDetail={openDetail} />
                     ))}
                     {upcomingMatches.length > 12 && (
                       <div className="text-center text-xs text-slate-400">
@@ -449,22 +421,8 @@ export default function IplScheduleAndTable({
                     )}
                   </div>
                 ) : (
-                  <div className="card flex flex-col gap-2 p-5 text-xs text-slate-300 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <div className="font-bold text-white">TBA — Match-by-match schedule not yet announced.</div>
-                      <div className="mt-0.5 text-[11px] text-slate-400">
-                        Official window: Mar 27 – May 30, 2027 (74 matches) • Opening Venue: M. Chinnaswamy Stadium, Bengaluru.
-                      </div>
-                    </div>
-                    <a
-                      href="https://www.iplt20.com"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex shrink-0 items-center gap-1 font-semibold text-live-glow hover:underline"
-                    >
-                      iplt20.com
-                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                    </a>
+                  <div className="card p-5 text-xs text-slate-300">
+                    All scheduled fixtures have started or completed.
                   </div>
                 )}
               </div>
@@ -478,18 +436,12 @@ export default function IplScheduleAndTable({
                 {completedMatches.length > 0 ? (
                   <div className="space-y-3">
                     {completedMatches.slice(-10).reverse().map((m) => (
-                      <IplScheduleCard
-                        key={m.matchId || m.fixtureId}
-                        match={m}
-                        group="COMPLETED"
-                        isSimulated={isSimulated}
-                        onOpenDetail={openSimDetail}
-                      />
+                      <IplMatchCard key={m.matchId} match={m} group="COMPLETED" onOpenDetail={openDetail} />
                     ))}
                   </div>
                 ) : (
                   <div className="card p-5 text-xs text-slate-300">
-                    No completed IPL matches yet.
+                    Completed match scores and results will appear here automatically.
                   </div>
                 )}
               </div>
@@ -507,25 +459,13 @@ export default function IplScheduleAndTable({
                   IPL Points Table
                 </h2>
                 <p className="text-[10px] text-slate-400">
-                  {isSimulated
-                    ? `${SIM_BADGE} • Top 4 Qualify`
-                    : `Season ${season || '2027'} • Top 4 Qualify`}
+                  {SIM_BADGE} • Top 4 Qualify
                 </p>
               </div>
-              <Link
-                to="/cricket/ipl"
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-live-glow hover:underline"
-              >
-                Full IPL Hub
-                <ArrowRight className="h-3 w-3" aria-hidden="true" />
-              </Link>
+              <span className="text-[11px] font-semibold text-live-glow">
+                {tableData?.completedLeagueMatches || 0}/70 League
+              </span>
             </div>
-
-            {!hasRealStandings && !isSimulated && (
-              <div className="border-b border-navy-800 bg-navy-950/60 px-4 py-2 text-[11px] text-slate-400">
-                IPL {season || '2027'} points table will appear when official matches begin.
-              </div>
-            )}
 
             <div className="overflow-x-auto">
               <table className="w-full min-w-[410px] text-left text-xs">
@@ -561,7 +501,7 @@ export default function IplScheduleAndTable({
                           >
                             <TeamBadge team={row} />
                             <span className="truncate font-bold text-white">{row.shortName}</span>
-                            {topFour && hasRealStandings && (
+                            {topFour && row.played > 0 && (
                               <span className="rounded bg-live-bright/20 px-1 py-0.5 text-[9px] font-black text-live-glow">
                                 Q
                               </span>
@@ -590,7 +530,7 @@ export default function IplScheduleAndTable({
         </aside>
       </div>
 
-      {/* Inline Match Centre / Scorecard Modal for simulated matches */}
+      {/* Inline Match Centre / Scorecard Modal */}
       {detail?.match && (
         <div
           role="dialog"

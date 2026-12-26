@@ -1,5 +1,6 @@
 const express = require('express');
 const iplTournamentService = require('../services/iplTournamentService');
+const iplFixtureRunner = require('../services/iplFixtureRunner');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { AppError } = require('../middleware/errorHandler');
 
@@ -147,6 +148,56 @@ router.post('/reset', requireAuth, requireAdmin, async (req, res, next) => {
     return res.status(200).json(
       await iplTournamentService.resetSimulation({ confirm: req.body?.confirm === true })
     );
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Connected Fixture-Collection Development Simulation Runner (reads real Fixture records!)
+router.get('/dev-runner/state', (_req, res) => {
+  return res.status(200).json(iplFixtureRunner.getState());
+});
+
+router.post('/dev-runner/start', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    return res.status(200).json(await iplFixtureRunner.startDevRun(req.body || {}));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/dev-runner/pause', requireAuth, requireAdmin, async (_req, res, next) => {
+  try {
+    return res.status(200).json(await iplFixtureRunner.pause());
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/dev-runner/resume', requireAuth, requireAdmin, async (_req, res, next) => {
+  try {
+    return res.status(200).json(await iplFixtureRunner.resume());
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/dev-runner/next-match', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    return res.status(200).json(
+      await iplFixtureRunner.claimAndStartNextFixture({
+        allowFutureOverride: req.body?.allowFutureOverride === true,
+        maxOvers: req.body?.maxOvers,
+      })
+    );
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/dev-runner/stop', requireAuth, requireAdmin, async (_req, res, next) => {
+  try {
+    return res.status(200).json(await iplFixtureRunner.stopSafely());
   } catch (err) {
     return next(err);
   }

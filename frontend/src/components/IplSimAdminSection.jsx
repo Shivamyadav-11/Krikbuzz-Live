@@ -4,6 +4,7 @@ import { iplSimAPI } from '../api/client';
 
 export default function IplSimAdminSection() {
   const [ov, setOv] = useState(null);
+  const [runner, setRunner] = useState(null);
   const [intervalMs, setIntervalMs] = useState(1000);
   const [allowFutureOverride, setAllowFutureOverride] = useState(false);
   const [busy, setBusy] = useState('');
@@ -11,8 +12,12 @@ export default function IplSimAdminSection() {
 
   const load = useCallback(async () => {
     try {
-      const data = await iplSimAPI.overview();
+      const [data, runState] = await Promise.all([
+        iplSimAPI.overview(),
+        iplSimAPI.devRunnerState().catch(() => null),
+      ]);
       setOv(data);
+      setRunner(runState);
       if (data?.ballIntervalMs) setIntervalMs(data.ballIntervalMs);
     } catch {
       // Ignore transient
@@ -114,6 +119,40 @@ export default function IplSimAdminSection() {
           Allow future dates (dev/testing override)
         </label>
         {msg && <span className="text-live-glow">{msg}</span>}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 border-t border-navy-800 px-5 py-3 text-xs">
+        <span className="font-bold text-amber-300">
+          Connected Fixture Runner ({runner?.status || 'IDLE'}):
+        </span>
+        <button
+          disabled={Boolean(busy)}
+          onClick={() => act('Dev Run Start', () => iplSimAPI.devRunnerStart({ ballIntervalMs: intervalMs, allowFutureOverride }))}
+          className="btn-primary !px-2.5 !py-1 !text-[11px]"
+        >
+          Start Dev Run
+        </button>
+        <button
+          disabled={Boolean(busy)}
+          onClick={() => act('Dev Run Pause', () => iplSimAPI.devRunnerPause())}
+          className="btn-secondary !px-2.5 !py-1 !text-[11px]"
+        >
+          Pause Runner
+        </button>
+        <button
+          disabled={Boolean(busy)}
+          onClick={() => act('Dev Run Resume', () => iplSimAPI.devRunnerResume())}
+          className="btn-secondary !px-2.5 !py-1 !text-[11px]"
+        >
+          Resume Runner
+        </button>
+        <button
+          disabled={Boolean(busy)}
+          onClick={() => act('Dev Run Stop', () => iplSimAPI.devRunnerStop())}
+          className="btn-danger !px-2.5 !py-1 !text-[11px]"
+        >
+          Stop Safely
+        </button>
       </div>
 
       {ov?.logs?.length > 0 && (

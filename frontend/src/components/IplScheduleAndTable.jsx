@@ -156,14 +156,14 @@ function IplScheduleCard({ match, group, isSimulated, onOpenDetail }) {
         ) : (
           <>
             <Link
-              to={`/teams/${match.teamA?.teamId || 'ipl-csk'}`}
+              to={`/match/${encodeURIComponent(matchId)}`}
               className="btn-primary !min-h-[36px] !px-3 !py-1.5 !text-xs"
             >
               <Activity className="h-3.5 w-3.5" aria-hidden="true" />
               Match Centre
             </Link>
             <Link
-              to="/cricket/ipl?section=teams"
+              to={`/match/${encodeURIComponent(matchId)}/scorecard`}
               className="btn-secondary !min-h-[36px] !px-3 !py-1.5 !text-xs"
             >
               <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />

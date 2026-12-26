@@ -90,6 +90,12 @@ export const iplSimAPI = {
   setAutoProgress: (enabled) => api.put('/api/ipl-sim/auto-progress', { enabled }).then((r) => r.data),
   setInterval: (ballIntervalMs) => api.put('/api/ipl-sim/interval', { ballIntervalMs }).then((r) => r.data),
   reset: () => api.post('/api/ipl-sim/reset', { confirm: true }).then((r) => r.data),
+  devRunnerState: () => api.get('/api/ipl-sim/dev-runner/state').then((r) => r.data),
+  devRunnerStart: (payload = {}) => api.post('/api/ipl-sim/dev-runner/start', payload).then((r) => r.data),
+  devRunnerPause: () => api.post('/api/ipl-sim/dev-runner/pause').then((r) => r.data),
+  devRunnerResume: () => api.post('/api/ipl-sim/dev-runner/resume').then((r) => r.data),
+  devRunnerNextMatch: (payload = {}) => api.post('/api/ipl-sim/dev-runner/next-match', payload).then((r) => r.data),
+  devRunnerStop: () => api.post('/api/ipl-sim/dev-runner/stop').then((r) => r.data),
 };
 
 export const teamsAPI = {

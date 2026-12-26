@@ -20,6 +20,7 @@ const {
   VERIFIED_COMPETITIONS,
   buildVerifiedFixtures,
 } = require('../services/providers/official2027Provider');
+const { calculateIplPointsTable } = require('../services/iplPointsTableService');
 
 const VALID_CATEGORIES = ['ipl', 't20', 'test'];
 
@@ -571,10 +572,51 @@ async function getCricketCategory(req, res, next) {
   }
 }
 
+async function getIplPointsTable(req, res, next) {
+  try {
+    const season = String(req.query.season || '2027').trim();
+    const [dbTeams, dbFixtures] = await Promise.all([
+      Team.find({ isPlaceholder: { $ne: true }, league: 'IPL', teamType: 'FRANCHISE' })
+        .sort({ name: 1 })
+        .lean(),
+      Fixture.find({
+        ...buildCategoryFixtureFilter('ipl'),
+        season,
+        status: { $in: ['COMPLETED', 'ABANDONED'] },
+      })
+        .select({ auditLog: 0 })
+        .lean(),
+    ]);
+
+    const teamSource = dbTeams.length > 0 ? 'database' : 'verified-catalog';
+    const teams =
+      dbTeams.length > 0
+        ? dbTeams
+        : getIpl2027TeamList().map((t) => ({
+            teamId: t.teamId,
+            name: t.name,
+            shortName: t.shortName,
+            primaryColor: t.primaryColor,
+            logoUrl: null,
+          }));
+
+    const table = calculateIplPointsTable({ teams, fixtures: dbFixtures, season });
+
+    return res.status(200).json({
+      ...table,
+      dataSource: dbFixtures.length > 0 ? 'database' : teamSource,
+      teamsCount: teams.length,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   VALID_CATEGORIES,
   classifyCompetitionType,
   buildCategoryFixtureFilter,
   getCricketHubSummary,
   getCricketCategory,
+  getIplPointsTable,
 };

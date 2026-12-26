@@ -70,6 +70,8 @@ export const fixtureAPI = {
 export const cricketAPI = {
   summary: () => api.get('/api/cricket/summary').then((r) => r.data),
   category: (category, params = {}) => api.get(`/api/cricket/${category}`, { params }).then((r) => r.data),
+  iplPointsTable: (season = '2027') =>
+    api.get('/api/cricket/ipl/points-table', { params: { season } }).then((r) => r.data),
 };
 
 export const teamsAPI = {

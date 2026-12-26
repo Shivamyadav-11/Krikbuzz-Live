@@ -167,7 +167,14 @@ export default function TeamDetailPage() {
               </div>
             )}
             <div>
-              <h1 className="text-2xl font-black text-white">{team.name}</h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl font-black text-white">{team.name}</h1>
+                {data.dataSource === 'verified-catalog' && (
+                  <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold uppercase text-amber-300">
+                    Verified Registry • DB Sync Pending
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-400">
                 {team.shortName} • {team.country} • {(team.supportedFormats || []).join(', ')}
               </p>

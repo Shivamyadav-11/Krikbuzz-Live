@@ -89,24 +89,46 @@ class TeamPlayerSyncService {
       const catalog = getAllOfficialCatalogTeams();
       for (const team of catalog) {
         stats.fetched += 1;
+        if (!team.teamId || !team.name) {
+          stats.skipped += 1;
+          continue;
+        }
         stats.validated += 1;
-        const existing = await Team.findOne({ teamId: team.teamId }).lean();
-        if (!existing) {
-          await Team.create({ ...team, lastSyncedAt: new Date() });
-          stats.inserted += 1;
-        } else {
-          const { squadStatus, lastSquadSyncAt, ...safeFields } = team;
-          await Team.updateOne(
-            { teamId: team.teamId },
-            {
-              $set: {
-                ...safeFields,
-                squadStatus: existing.squadStatus || squadStatus,
-                lastSyncedAt: new Date(),
-              },
+        try {
+          const existing = await Team.findOne({ teamId: team.teamId }).lean();
+          if (!existing) {
+            await Team.create({ ...team, lastSyncedAt: new Date() });
+            stats.inserted += 1;
+          } else {
+            const { squadStatus, lastSquadSyncAt, ...safeFields } = team;
+            const changed = Object.keys(safeFields).some((k) => {
+              const prev = existing[k];
+              const next = safeFields[k];
+              if (Array.isArray(prev) || Array.isArray(next)) {
+                return JSON.stringify(prev || []) !== JSON.stringify(next || []);
+              }
+              return (prev ?? null) !== (next ?? null);
+            });
+
+            if (changed) {
+              await Team.updateOne(
+                { teamId: team.teamId },
+                {
+                  $set: {
+                    ...safeFields,
+                    squadStatus: existing.squadStatus || squadStatus,
+                    lastSyncedAt: new Date(),
+                  },
+                }
+              );
+              stats.updated += 1;
+            } else {
+              stats.duplicatesPrevented += 1;
             }
-          );
-          stats.duplicatesPrevented += 1;
+          }
+        } catch (teamErr) {
+          stats.errors += 1;
+          stats.skipped += 1;
         }
       }
 
@@ -121,21 +143,32 @@ class TeamPlayerSyncService {
             continue;
           }
           stats.validated += 1;
-          const matched = matchTeamFromCatalog(c.name, existingAll);
-          if (matched) {
-            // Preserve Full Member status/formats; only enrich providerTeamId / logo if missing
-            const patch = { lastSyncedAt: new Date() };
-            if (!matched.providerTeamId && c.providerTeamId) patch.providerTeamId = c.providerTeamId;
-            if (!matched.logoUrl && c.logoUrl) patch.logoUrl = c.logoUrl;
-            await Team.updateOne({ _id: matched._id }, { $set: patch });
-            stats.duplicatesPrevented += 1;
-          } else {
-            await Team.updateOne(
-              { teamId: c.teamId },
-              { $setOnInsert: { ...c, lastSyncedAt: new Date() } },
-              { upsert: true }
-            );
-            stats.inserted += 1;
+          try {
+            const matched = matchTeamFromCatalog(c.name, existingAll);
+            if (matched) {
+              // Preserve Full Member status/formats; only enrich providerTeamId / logo if missing
+              const patch = {};
+              if (!matched.providerTeamId && c.providerTeamId) patch.providerTeamId = c.providerTeamId;
+              if (!matched.logoUrl && c.logoUrl) patch.logoUrl = c.logoUrl;
+              if (Object.keys(patch).length > 0) {
+                patch.lastSyncedAt = new Date();
+                await Team.updateOne({ _id: matched._id }, { $set: patch });
+                stats.updated += 1;
+              } else {
+                stats.duplicatesPrevented += 1;
+              }
+            } else {
+              const res = await Team.updateOne(
+                { teamId: c.teamId },
+                { $setOnInsert: { ...c, lastSyncedAt: new Date() } },
+                { upsert: true }
+              );
+              if (res.upsertedCount > 0) stats.inserted += 1;
+              else stats.duplicatesPrevented += 1;
+            }
+          } catch (countryErr) {
+            stats.errors += 1;
+            stats.skipped += 1;
           }
         }
       }

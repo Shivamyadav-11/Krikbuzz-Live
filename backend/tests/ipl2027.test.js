@@ -105,6 +105,63 @@ test('IPL 2027 catalog has all 10 franchises, exact squad sizes, overseas counts
   assert.equal(hardik.tradedFrom, 'MI');
 });
 
+test('empty database serves all 10 IPL 2027 teams, squads, T20I, and Test tabs read-only without writes', async () => {
+  // Confirm isolated test DB has zero team/player docs
+  assert.equal(await Team.countDocuments(), 0);
+  assert.equal(await Player.countDocuments(), 0);
+
+  const meta = await request(app).get('/api/teams/ipl-2027/meta');
+  assert.equal(meta.status, 200);
+  assert.equal(meta.body.dbStatus.synced, false);
+  assert.equal(meta.body.dbStatus.iplTeamsInDb, 0);
+  assert.equal(meta.body.dbStatus.ipl2027PlayersInDb, 0);
+  assert.equal(meta.body.dataSource, 'verified-catalog');
+
+  const ipl = await request(app).get('/api/teams').query({ tab: 'ipl', season: '2027' });
+  assert.equal(ipl.status, 200);
+  assert.equal(ipl.body.dataSource, 'verified-catalog');
+  assert.equal(ipl.body.total, 10);
+  const mi = ipl.body.teams.find((t) => t.shortName === 'MI');
+  assert.equal(mi.squadCount, 24);
+  assert.equal(mi.syncedToDb, false);
+  const csk = ipl.body.teams.find((t) => t.shortName === 'CSK');
+  assert.equal(csk.squadCount, 25);
+
+  const searchRes = await request(app).get('/api/teams').query({ tab: 'ipl', search: 'Chennai' });
+  assert.equal(searchRes.status, 200);
+  assert.equal(searchRes.body.total, 1);
+  assert.equal(searchRes.body.teams[0].shortName, 'CSK');
+
+  const t20i = await request(app).get('/api/teams').query({ tab: 't20i' });
+  assert.equal(t20i.status, 200);
+  assert.equal(t20i.body.dataSource, 'verified-catalog');
+  assert.ok(t20i.body.total >= 19);
+
+  const testTab = await request(app).get('/api/teams').query({ tab: 'test' });
+  assert.equal(testTab.status, 200);
+  assert.equal(testTab.body.dataSource, 'verified-catalog');
+  assert.equal(testTab.body.total, 12);
+
+  const miDetail = await request(app).get('/api/teams/ipl-mi').query({ season: '2027' });
+  assert.equal(miDetail.status, 200);
+  assert.equal(miDetail.body.dataSource, 'verified-catalog');
+  assert.equal(miDetail.body.totalPlayers, 24);
+
+  const playersSearch = await request(app).get('/api/players').query({ search: 'Pathirana' });
+  assert.equal(playersSearch.status, 200);
+  assert.equal(playersSearch.body.dataSource, 'verified-catalog');
+  assert.equal(playersSearch.body.total, 1);
+
+  const playerDetail = await request(app).get('/api/players/ipl2027%3Amatheesha-pathirana');
+  assert.equal(playerDetail.status, 200);
+  assert.equal(playerDetail.body.player.dataSource, 'verified-catalog');
+  assert.equal(playerDetail.body.player.fullName, 'Matheesha Pathirana');
+
+  // Strict DB safety: zero records written during read-only fallback
+  assert.equal(await Team.countDocuments(), 0);
+  assert.equal(await Player.countDocuments(), 0);
+});
+
 test('syncIpl2027Catalog preserves historical team memberships and stays idempotent', async () => {
   // Seed Hardik Pandya with historical 2026 MI membership before running IPL 2027 sync
   await Player.create({
@@ -167,6 +224,15 @@ test('IPL 2027 API endpoints, filters, and admin RBAC work cleanly', async () =>
   assert.equal(meta.status, 200);
   assert.equal(meta.body.meta.totalPlayers, 249);
   assert.equal(meta.body.franchises.length, 10);
+  assert.equal(meta.body.dbStatus.synced, true);
+  assert.equal(meta.body.dbStatus.iplTeamsInDb, 10);
+  assert.equal(meta.body.dbStatus.ipl2027PlayersInDb, 249);
+  assert.equal(meta.body.dataSource, 'database');
+
+  const noMatch = await request(app).get('/api/teams').query({ tab: 'ipl', search: 'zzzz-nonexistent' });
+  assert.equal(noMatch.status, 200);
+  assert.equal(noMatch.body.total, 0);
+  assert.equal(noMatch.body.dataSource, 'database');
 
   const miAuction = await request(app).get('/api/teams/ipl-mi').query({ season: '2027', acquisitionType: 'AUCTION' });
   assert.equal(miAuction.status, 200);

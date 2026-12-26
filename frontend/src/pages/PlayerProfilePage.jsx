@@ -65,7 +65,14 @@ export default function PlayerProfilePage() {
             </div>
           )}
           <div>
-            <h1 className="text-3xl font-black text-white">{player.fullName}</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-3xl font-black text-white">{player.fullName}</h1>
+              {player.dataSource === 'verified-catalog' && (
+                <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold uppercase text-amber-300">
+                  Verified Registry • DB Sync Pending
+                </span>
+              )}
+            </div>
             <p className="mt-1 text-sm text-slate-300">
               {player.country} • {player.rawRole || player.role.replace('_', ' ')}
             </p>

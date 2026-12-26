@@ -45,13 +45,26 @@ export default function TeamsPage() {
   const [teams, setTeams] = useState([]);
   const [players, setPlayers] = useState([]);
   const [iplMeta, setIplMeta] = useState(null);
+  const [metaError, setMetaError] = useState('');
+  const [dataSource, setDataSource] = useState('');
+  const [dbCounts, setDbCounts] = useState(null);
   const [providerConfigured, setProviderConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  const hasFilters = Boolean(search || country || (tab === 'players' && (format || role)));
+
+  const clearFilters = () => {
+    setSearch('');
+    setCountry('');
+    setFormat('');
+    setRole('');
+  };
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError('');
+    setMetaError('');
     try {
       if (tab === 'players') {
         const res = await playersAPI.list({
@@ -62,22 +75,38 @@ export default function TeamsPage() {
           limit: 60,
         });
         setPlayers(res?.players || []);
+        setDataSource(res?.dataSource || '');
         setProviderConfigured(Boolean(res?.providerConfigured));
       } else {
-        const [res, metaRes] = await Promise.all([
+        const [res, metaResult] = await Promise.all([
           teamsAPI.list({
             tab,
             search: search || undefined,
             country: country || undefined,
             limit: 100,
           }),
-          tab === 'ipl' ? teamsAPI.ipl2027Meta().catch(() => null) : Promise.resolve(null),
+          tab === 'ipl'
+            ? teamsAPI
+                .ipl2027Meta()
+                .then((data) => ({ ok: true, data }))
+                .catch((err) => ({ ok: false, error: err.friendlyMessage || 'Failed to load IPL 2027 summary.' }))
+            : Promise.resolve(null),
         ]);
         setTeams(res?.teams || []);
+        setDataSource(res?.dataSource || '');
+        setDbCounts(res?.dbCounts || null);
         setProviderConfigured(Boolean(res?.providerConfigured));
-        if (tab === 'ipl') setIplMeta(metaRes);
+        if (tab === 'ipl') {
+          if (metaResult?.ok) setIplMeta(metaResult.data);
+          else if (metaResult && !metaResult.ok) {
+            setIplMeta(null);
+            setMetaError(metaResult.error);
+          }
+        }
       }
     } catch (err) {
+      if (tab === 'players') setPlayers([]);
+      else setTeams([]);
       setError(err.friendlyMessage || 'Failed to load teams and players.');
     } finally {
       setLoading(false);
@@ -107,13 +136,34 @@ export default function TeamsPage() {
         </div>
       </section>
 
+      {tab === 'ipl' && metaError && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>IPL 2027 metadata summary unavailable: {metaError}</span>
+        </div>
+      )}
+
       {tab === 'ipl' && iplMeta?.meta && (
         <section className="card p-4 sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-base font-black text-white sm:text-lg">
-                {iplMeta.meta.edition} — Post-Auction Squads
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-black text-white sm:text-lg">
+                  {iplMeta.meta.edition} — Post-Auction Squads
+                </h2>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                    iplMeta.dbStatus?.synced
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-amber-500/20 text-amber-300'
+                  }`}
+                >
+                  {iplMeta.dbStatus?.synced ? 'Database Synced' : 'Verified Registry • DB Sync Pending'}
+                </span>
+              </div>
               <p className="mt-0.5 text-xs text-slate-400">
                 Retentions: {iplMeta.meta.retentionDate} • Auction: {iplMeta.meta.auctionDate} ({iplMeta.meta.auctionVenue})
               </p>
@@ -131,9 +181,23 @@ export default function TeamsPage() {
             </div>
           </div>
           <p className="mt-2 text-[11px] text-slate-400">
-            Source: {iplMeta.meta.sourceName}. DOB, batting/bowling styles, images, and career stats remain blank until synced from CricketData.org.
+            Source: {iplMeta.meta.sourceName}.{' '}
+            {iplMeta.dbStatus && !iplMeta.dbStatus.synced
+              ? `MongoDB currently has ${iplMeta.dbStatus.iplTeamsInDb} IPL teams and ${iplMeta.dbStatus.ipl2027PlayersInDb} IPL 2027 players — displaying verified read-only registry data until an admin runs Sync IPL 2027 Squads.`
+              : 'DOB, batting/bowling styles, images, and career stats remain blank until synced from CricketData.org.'}
           </p>
         </section>
+      )}
+
+      {dataSource === 'verified-catalog' && tab !== 'ipl' && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-sky-400/40 bg-sky-500/10 px-4 py-3 text-xs text-sky-200">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <div>
+            <strong>Showing verified read-only registry:</strong> MongoDB currently has{' '}
+            {dbCounts?.tabTeamsInDb ?? 0} synced teams for this section. An admin can run{' '}
+            <strong>Admin → Sync Teams</strong> to persist these records into MongoDB.
+          </div>
+        </div>
       )}
 
       {!providerConfigured && (
@@ -228,6 +292,18 @@ export default function TeamsPage() {
         )}
       </div>
 
+      {hasFilters && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="btn-secondary !px-3 !py-1.5 !text-xs"
+          >
+            Clear Filters
+          </button>
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
@@ -242,12 +318,23 @@ export default function TeamsPage() {
 
       {loading ? (
         <LoadingSpinner label={`Loading ${tab.toUpperCase()} data...`} />
-      ) : tab === 'players' ? (
+      ) : error ? null : tab === 'players' ? (
         players.length === 0 ? (
           <EmptyState
             icon={Users}
-            title="No Players Synced Yet"
-            description="Authentic player profiles are loaded strictly from CricketData.org. Configure CRICKET_API_KEY and sync squads or player profiles from the Admin Dashboard."
+            title={hasFilters ? 'No Players Match Filters' : 'No Players Synced Yet'}
+            description={
+              hasFilters
+                ? 'Try broadening your search, nationality, format, or role filters.'
+                : 'Authentic player profiles are loaded from the verified IPL 2027 registry and CricketData.org. Configure CRICKET_API_KEY and sync squads or player profiles from the Admin Dashboard.'
+            }
+            action={
+              hasFilters ? (
+                <button type="button" onClick={clearFilters} className="btn-secondary">
+                  Clear Filters
+                </button>
+              ) : null
+            }
           />
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -293,8 +380,19 @@ export default function TeamsPage() {
       ) : teams.length === 0 ? (
         <EmptyState
           icon={Trophy}
-          title="No Teams Found"
-          description="Sync the official team registry from Admin → Sync Teams to populate all 10 IPL franchises, Test Full Members, and T20I nations."
+          title={hasFilters ? 'No Teams Match Your Filters' : 'No Teams Found'}
+          description={
+            hasFilters
+              ? 'No teams matched your current search or country filter. Clear filters to view all teams.'
+              : 'Sync the official team registry from Admin → Sync Teams to populate all 10 IPL franchises, Test Full Members, and T20I nations.'
+          }
+          action={
+            hasFilters ? (
+              <button type="button" onClick={clearFilters} className="btn-secondary">
+                Clear Filters
+              </button>
+            ) : null
+          }
         />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -328,13 +426,20 @@ export default function TeamsPage() {
                     </div>
                   </div>
                 </div>
-                <span className="shrink-0 rounded-md bg-navy-800 px-2 py-0.5 text-[10px] font-bold text-slate-300">
-                  {t.memberStatus === 'FULL_MEMBER'
-                    ? 'Full Member'
-                    : t.memberStatus === 'FRANCHISE'
-                      ? 'IPL'
-                      : 'Associate'}
-                </span>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <span className="rounded-md bg-navy-800 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                    {t.memberStatus === 'FULL_MEMBER'
+                      ? 'Full Member'
+                      : t.memberStatus === 'FRANCHISE'
+                        ? 'IPL'
+                        : 'Associate'}
+                  </span>
+                  {t.syncedToDb === false && (
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                      Registry
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="mt-3 space-y-2 border-t border-navy-700/70 pt-3 text-xs">

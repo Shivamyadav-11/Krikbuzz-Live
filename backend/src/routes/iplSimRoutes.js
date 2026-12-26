@@ -1,0 +1,139 @@
+const express = require('express');
+const iplTournamentService = require('../services/iplTournamentService');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { AppError } = require('../middleware/errorHandler');
+
+const router = express.Router();
+
+// Public read-only endpoints (all tagged SIMULATED – NOT AN OFFICIAL IPL MATCH)
+router.get('/overview', async (_req, res, next) => {
+  try {
+    return res.status(200).json(await iplTournamentService.getOverview());
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/fixtures', async (req, res, next) => {
+  try {
+    return res.status(200).json(
+      await iplTournamentService.getFixtures({
+        stage: req.query.stage || 'all',
+        status: req.query.status || '',
+      })
+    );
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/points-table', async (_req, res, next) => {
+  try {
+    const ov = await iplTournamentService.getOverview();
+    return res.status(200).json({
+      competitionId: ov.competitionId,
+      dataClassification: 'SIMULATED',
+      label: ov.label,
+      ...ov.pointsTable,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/playoffs', async (_req, res, next) => {
+  try {
+    const ov = await iplTournamentService.getOverview();
+    return res.status(200).json({
+      competitionId: ov.competitionId,
+      dataClassification: 'SIMULATED',
+      label: ov.label,
+      playoffs: ov.playoffs,
+      champion: ov.champion,
+      runnerUp: ov.runnerUp,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/logs', async (_req, res, next) => {
+  try {
+    const ov = await iplTournamentService.getOverview();
+    return res.status(200).json({
+      competitionId: ov.competitionId,
+      dataClassification: 'SIMULATED',
+      label: ov.label,
+      logs: ov.logs,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/matches/:matchId', async (req, res, next) => {
+  try {
+    const detail = await iplTournamentService.getMatchDetail(String(req.params.matchId || '').trim());
+    if (!detail) {
+      throw new AppError(404, `Simulated match "${req.params.matchId}" not found`);
+    }
+    return res.status(200).json(detail);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin-only simulation controls
+router.post('/start', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    return res.status(200).json(
+      await iplTournamentService.startTournament({ ballIntervalMs: req.body?.ballIntervalMs })
+    );
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/pause', requireAuth, requireAdmin, async (_req, res, next) => {
+  try {
+    return res.status(200).json(await iplTournamentService.pauseSimulation());
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/resume', requireAuth, requireAdmin, async (_req, res, next) => {
+  try {
+    return res.status(200).json(await iplTournamentService.resumeSimulation());
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/next-match', requireAuth, requireAdmin, async (_req, res, next) => {
+  try {
+    return res.status(200).json(await iplTournamentService.startNextMatch());
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.put('/interval', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    return res.status(200).json(await iplTournamentService.setBallInterval(req.body?.ballIntervalMs));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/reset', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    return res.status(200).json(
+      await iplTournamentService.resetSimulation({ confirm: req.body?.confirm === true })
+    );
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;

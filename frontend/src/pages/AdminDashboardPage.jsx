@@ -15,6 +15,7 @@ import { adminAPI } from '../api/client';
 import { useMatch } from '../context/MatchContext';
 import FixtureAdminSection from '../components/FixtureAdminSection';
 import TeamPlayerAdminSection from '../components/TeamPlayerAdminSection';
+import IplSimAdminSection from '../components/IplSimAdminSection';
 import DemoTeamSelectorSection from '../components/DemoTeamSelectorSection';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { formatTimeWithSeconds } from '../utils/format';
@@ -215,6 +216,8 @@ export default function AdminDashboardPage() {
       <DemoTeamSelectorSection onUpdated={loadAll} />
 
       <FixtureAdminSection />
+
+      <IplSimAdminSection />
 
       <TeamPlayerAdminSection />
 

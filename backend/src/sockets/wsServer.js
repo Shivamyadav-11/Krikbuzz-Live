@@ -415,6 +415,10 @@ function createWSHub({
       if (!summaryPayload) return;
       emitEvent(null, 'fixtures_synced', summaryPayload);
     },
+    broadcastTournamentEvent: (type, payload = {}) => {
+      if (!type) return;
+      emitEvent('ipl-2027-sim', type, payload);
+    },
   };
 }
 
@@ -435,5 +439,6 @@ module.exports = {
   broadcastWinProbability: defaultHub.broadcastWinProbability,
   broadcastFixtureUpdate: defaultHub.broadcastFixtureUpdate,
   broadcastFixturesSynced: defaultHub.broadcastFixturesSynced,
+  broadcastTournamentEvent: defaultHub.broadcastTournamentEvent,
   closeWebSocketServer: defaultHub.close,
 };

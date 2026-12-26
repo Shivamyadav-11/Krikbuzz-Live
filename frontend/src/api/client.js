@@ -74,6 +74,21 @@ export const cricketAPI = {
     api.get('/api/cricket/ipl/points-table', { params: { season } }).then((r) => r.data),
 };
 
+export const iplSimAPI = {
+  overview: () => api.get('/api/ipl-sim/overview').then((r) => r.data),
+  fixtures: (params = {}) => api.get('/api/ipl-sim/fixtures', { params }).then((r) => r.data),
+  pointsTable: () => api.get('/api/ipl-sim/points-table').then((r) => r.data),
+  playoffs: () => api.get('/api/ipl-sim/playoffs').then((r) => r.data),
+  logs: () => api.get('/api/ipl-sim/logs').then((r) => r.data),
+  match: (matchId) => api.get(`/api/ipl-sim/matches/${encodeURIComponent(matchId)}`).then((r) => r.data),
+  start: (ballIntervalMs) => api.post('/api/ipl-sim/start', { ballIntervalMs }).then((r) => r.data),
+  pause: () => api.post('/api/ipl-sim/pause').then((r) => r.data),
+  resume: () => api.post('/api/ipl-sim/resume').then((r) => r.data),
+  nextMatch: () => api.post('/api/ipl-sim/next-match').then((r) => r.data),
+  setInterval: (ballIntervalMs) => api.put('/api/ipl-sim/interval', { ballIntervalMs }).then((r) => r.data),
+  reset: () => api.post('/api/ipl-sim/reset', { confirm: true }).then((r) => r.data),
+};
+
 export const teamsAPI = {
   ipl2027Meta: () => api.get('/api/teams/ipl-2027/meta').then((r) => r.data),
   list: (params = {}) => api.get('/api/teams', { params }).then((r) => r.data),

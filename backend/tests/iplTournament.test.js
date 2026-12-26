@@ -211,4 +211,28 @@ test('Admin simulation controls enforce RBAC, reset confirmation, pause/resume, 
   const ov = await request(app).get('/api/ipl-sim/overview');
   assert.equal(ov.status, 200);
   assert.equal(ov.body.tournamentStatus, 'PAUSED');
+
+  // Auto-progression toggle
+  const apOff = await request(app).put('/api/ipl-sim/auto-progress').set('Authorization', `Bearer ${adminToken}`).send({ enabled: false });
+  assert.equal(apOff.status, 200);
+  assert.equal(apOff.body.autoProgress, false);
+
+  // Future-date gating: scheduled matches are in March 2027 (> Dec 2026) -> waits without override!
+  const waited = await iplTournamentService.stepOnce();
+  assert.equal(waited.status, 'WAITING_FOR_SCHEDULED_DATE');
+
+  // Dev override starts match 1 cleanly & produces seq 1
+  const started = await request(app).post('/api/ipl-sim/next-match').set('Authorization', `Bearer ${adminToken}`).send({ allowFutureOverride: true });
+  assert.equal(started.status, 200);
+  assert.equal(started.body.status, 'STARTED');
+  assert.equal(started.body.matchId, 'ipl2027-sim-m01');
+
+  // Restart recovery: brand-new service instance resumes mid-match cleanly at seq 2 with zero duplicates!
+  const { IplTournamentService } = require('../src/services/iplTournamentService');
+  const recovered = new IplTournamentService();
+  const nextBall = await recovered.stepOnce();
+  assert.equal(nextBall.matchId, 'ipl2027-sim-m01');
+  assert.equal(nextBall.ball.seq, 2);
+  const storedSeqs = (await Ball.find({ matchId: 'ipl2027-sim-m01' }).sort({ seq: 1 }).lean()).map((b) => b.seq);
+  assert.deepEqual(storedSeqs, [1, 2]);
 });

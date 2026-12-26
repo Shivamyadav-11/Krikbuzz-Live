@@ -38,7 +38,6 @@ export default function Navbar() {
   const desktopNav = [
     { to: '/', label: 'Home', end: true },
     { to: '/cricket/ipl', label: 'Cricket Hub' },
-    { to: '/ipl-simulation', label: 'IPL Sim' },
     { to: '/fixtures', label: 'Fixtures' },
     { to: '/teams', label: 'Teams', end: true },
     { to: `/match/${mid}/ask`, label: 'Ask AI' },

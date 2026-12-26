@@ -4,7 +4,6 @@ import ProtectedRoute from './components/ProtectedRoute';
 import HomePage from './pages/HomePage';
 import FixturesPage from './pages/FixturesPage';
 import CricketHubPage from './pages/CricketHubPage';
-import IplSimulationPage from './pages/IplSimulationPage';
 import TeamsPage from './pages/TeamsPage';
 import TeamDetailPage from './pages/TeamDetailPage';
 import PlayerProfilePage from './pages/PlayerProfilePage';
@@ -25,7 +24,7 @@ export default function App() {
         <Route path="/" element={<HomePage />} />
         <Route path="/cricket" element={<Navigate to="/cricket/ipl" replace />} />
         <Route path="/cricket/:category" element={<CricketHubPage />} />
-        <Route path="/ipl-simulation" element={<IplSimulationPage />} />
+        <Route path="/ipl-simulation" element={<Navigate to="/cricket/ipl" replace />} />
         <Route path="/fixtures" element={<FixturesPage />} />
         <Route path="/teams" element={<TeamsPage />} />
         <Route path="/teams/:teamId" element={<TeamDetailPage />} />

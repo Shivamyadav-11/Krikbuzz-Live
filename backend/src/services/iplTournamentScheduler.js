@@ -2,8 +2,17 @@ const { IPL_2027_FRANCHISES } = require('./providers/ipl2027Catalog');
 
 const SIM_COMPETITION_ID = 'ipl-2027-sim';
 const SIM_COMPETITION_NAME = 'IPL 2027 Simulation';
-const SIM_LABEL = 'SIMULATED – NOT AN OFFICIAL IPL MATCH';
+const SIM_LABEL = 'SIMULATED – NOT OFFICIAL IPL RESULT';
 const SIM_SEASON = '2027';
+
+const OFFICIAL_IPL_2027_WINDOW = {
+  startDate: '2027-03-27',
+  endDate: '2027-05-30',
+  openingVenue: 'M. Chinnaswamy Stadium, Bengaluru',
+  totalMatchesExpected: 74,
+  fullScheduleAnnounced: false,
+  sourceUrl: 'https://www.iplt20.com',
+};
 
 const FRANCHISE_VENUES = {
   'ipl-csk': { venue: 'MA Chidambaram Stadium', city: 'Chennai' },
@@ -240,6 +249,7 @@ module.exports = {
   SIM_COMPETITION_NAME,
   SIM_LABEL,
   SIM_SEASON,
+  OFFICIAL_IPL_2027_WINDOW,
   FRANCHISE_VENUES,
   buildCircleRounds,
   validateLeagueSchedule,

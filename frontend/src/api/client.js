@@ -81,10 +81,13 @@ export const iplSimAPI = {
   playoffs: () => api.get('/api/ipl-sim/playoffs').then((r) => r.data),
   logs: () => api.get('/api/ipl-sim/logs').then((r) => r.data),
   match: (matchId) => api.get(`/api/ipl-sim/matches/${encodeURIComponent(matchId)}`).then((r) => r.data),
-  start: (ballIntervalMs) => api.post('/api/ipl-sim/start', { ballIntervalMs }).then((r) => r.data),
+  start: (payload = {}) =>
+    api.post('/api/ipl-sim/start', typeof payload === 'number' ? { ballIntervalMs: payload } : payload).then((r) => r.data),
   pause: () => api.post('/api/ipl-sim/pause').then((r) => r.data),
   resume: () => api.post('/api/ipl-sim/resume').then((r) => r.data),
-  nextMatch: () => api.post('/api/ipl-sim/next-match').then((r) => r.data),
+  nextMatch: (allowFutureOverride = false) =>
+    api.post('/api/ipl-sim/next-match', { allowFutureOverride }).then((r) => r.data),
+  setAutoProgress: (enabled) => api.put('/api/ipl-sim/auto-progress', { enabled }).then((r) => r.data),
   setInterval: (ballIntervalMs) => api.put('/api/ipl-sim/interval', { ballIntervalMs }).then((r) => r.data),
   reset: () => api.post('/api/ipl-sim/reset', { confirm: true }).then((r) => r.data),
 };

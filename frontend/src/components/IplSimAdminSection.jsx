@@ -5,6 +5,7 @@ import { iplSimAPI } from '../api/client';
 export default function IplSimAdminSection() {
   const [ov, setOv] = useState(null);
   const [intervalMs, setIntervalMs] = useState(1000);
+  const [allowFutureOverride, setAllowFutureOverride] = useState(false);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
 
@@ -53,8 +54,8 @@ export default function IplSimAdminSection() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button disabled={Boolean(busy)} onClick={() => act('Start', () => iplSimAPI.start(intervalMs))} className="btn-primary !px-3 !py-1.5 !text-xs">
-            <Play className="h-3.5 w-3.5" /> Start Tournament
+          <button disabled={Boolean(busy)} onClick={() => act('Start', () => iplSimAPI.start({ ballIntervalMs: intervalMs, allowFutureOverride }))} className="btn-primary !px-3 !py-1.5 !text-xs">
+            <Play className="h-3.5 w-3.5" /> Start Auto
           </button>
           <button disabled={Boolean(busy)} onClick={() => act('Pause', () => iplSimAPI.pause())} className="btn-secondary !px-3 !py-1.5 !text-xs">
             <Pause className="h-3.5 w-3.5" /> Pause
@@ -62,8 +63,14 @@ export default function IplSimAdminSection() {
           <button disabled={Boolean(busy)} onClick={() => act('Resume', () => iplSimAPI.resume())} className="btn-secondary !px-3 !py-1.5 !text-xs">
             <Play className="h-3.5 w-3.5" /> Resume
           </button>
-          <button disabled={Boolean(busy)} onClick={() => act('Next Match', () => iplSimAPI.nextMatch())} className="btn-secondary !px-3 !py-1.5 !text-xs">
+          <button disabled={Boolean(busy)} onClick={() => act('Next Match', () => iplSimAPI.nextMatch(allowFutureOverride))} className="btn-secondary !px-3 !py-1.5 !text-xs">
             <StepForward className="h-3.5 w-3.5" /> Start Next Match
+          </button>
+          <button disabled={Boolean(busy)} onClick={() => act('Auto-Progress On', () => iplSimAPI.setAutoProgress(true))} className="btn-secondary !px-3 !py-1.5 !text-xs">
+            Enable Auto-Progress
+          </button>
+          <button disabled={Boolean(busy)} onClick={() => act('Auto-Progress Off', () => iplSimAPI.setAutoProgress(false))} className="btn-secondary !px-3 !py-1.5 !text-xs">
+            Disable Auto-Progress
           </button>
           <button
             disabled={Boolean(busy)}
@@ -98,6 +105,14 @@ export default function IplSimAdminSection() {
         >
           Apply Interval
         </button>
+        <label className="inline-flex items-center gap-1.5 text-slate-300">
+          <input
+            type="checkbox"
+            checked={allowFutureOverride}
+            onChange={(e) => setAllowFutureOverride(e.target.checked)}
+          />
+          Allow future dates (dev/testing override)
+        </label>
         {msg && <span className="text-live-glow">{msg}</span>}
       </div>
 

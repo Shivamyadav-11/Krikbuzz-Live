@@ -87,8 +87,20 @@ router.get('/matches/:matchId', async (req, res, next) => {
 router.post('/start', requireAuth, requireAdmin, async (req, res, next) => {
   try {
     return res.status(200).json(
-      await iplTournamentService.startTournament({ ballIntervalMs: req.body?.ballIntervalMs })
+      await iplTournamentService.startTournament({
+        ballIntervalMs: req.body?.ballIntervalMs,
+        allowFutureOverride: req.body?.allowFutureOverride,
+        autoProgress: req.body?.autoProgress,
+      })
     );
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.put('/auto-progress', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    return res.status(200).json(await iplTournamentService.setAutoProgress(req.body?.enabled));
   } catch (err) {
     return next(err);
   }
@@ -110,9 +122,13 @@ router.post('/resume', requireAuth, requireAdmin, async (_req, res, next) => {
   }
 });
 
-router.post('/next-match', requireAuth, requireAdmin, async (_req, res, next) => {
+router.post('/next-match', requireAuth, requireAdmin, async (req, res, next) => {
   try {
-    return res.status(200).json(await iplTournamentService.startNextMatch());
+    return res.status(200).json(
+      await iplTournamentService.startNextMatch({
+        allowFutureOverride: req.body?.allowFutureOverride === true,
+      })
+    );
   } catch (err) {
     return next(err);
   }

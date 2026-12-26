@@ -16,7 +16,7 @@ import {
 import { cricketAPI, iplSimAPI, WS_BASE } from '../api/client';
 import { MatchCardSkeleton } from './SkeletonLoader';
 
-const SIM_BADGE = 'SIMULATED – NOT OFFICIAL IPL';
+const SIM_BADGE = 'SIMULATED – NOT OFFICIAL IPL RESULT';
 
 function formatIst(dateStr, confirmed = true) {
   if (!dateStr) return 'Date TBC';
@@ -190,6 +190,7 @@ export default function IplScheduleAndTable({
   const [simTable, setSimTable] = useState(null);
   const [simLoading, setSimLoading] = useState(false);
   const [simError, setSimError] = useState('');
+  const [showAllUpcoming, setShowAllUpcoming] = useState(false);
   const [detail, setDetail] = useState(null);
   const [detailMode, setDetailMode] = useState('centre');
 
@@ -398,7 +399,7 @@ export default function IplScheduleAndTable({
                 </h3>
                 {upcomingMatches.length > 0 ? (
                   <div className="space-y-3">
-                    {upcomingMatches.slice(0, 12).map((m) => (
+                    {(showAllUpcoming ? upcomingMatches : upcomingMatches.slice(0, 12)).map((m) => (
                       <IplScheduleCard
                         key={m.matchId || m.fixtureId}
                         match={m}
@@ -409,21 +410,32 @@ export default function IplScheduleAndTable({
                     ))}
                     {upcomingMatches.length > 12 && (
                       <div className="text-center text-xs text-slate-400">
-                        Showing first 12 of {upcomingMatches.length} upcoming matches.{' '}
-                        <Link to="/ipl-simulation" className="font-semibold text-live-glow hover:underline">
-                          View All
-                        </Link>
+                        {showAllUpcoming
+                          ? `Showing all ${upcomingMatches.length} upcoming matches.`
+                          : `Showing first 12 of ${upcomingMatches.length} upcoming matches.`}{' '}
+                        <button
+                          type="button"
+                          onClick={() => setShowAllUpcoming((v) => !v)}
+                          className="font-semibold text-live-glow hover:underline"
+                        >
+                          {showAllUpcoming ? 'Show Less' : 'Show All'}
+                        </button>
                       </div>
                     )}
                   </div>
                 ) : (
-                  <div className="card flex flex-wrap items-center justify-between gap-2 p-5 text-xs text-slate-300">
-                    <span>Not yet announced. Verified IPL 2027 fixtures will appear here once released.</span>
+                  <div className="card flex flex-col gap-2 p-5 text-xs text-slate-300 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div className="font-bold text-white">TBA — Match-by-match schedule not yet announced.</div>
+                      <div className="mt-0.5 text-[11px] text-slate-400">
+                        Official window: Mar 27 – May 30, 2027 (74 matches) • Opening Venue: M. Chinnaswamy Stadium, Bengaluru.
+                      </div>
+                    </div>
                     <a
                       href="https://www.iplt20.com"
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-live-glow hover:underline"
+                      className="inline-flex shrink-0 items-center gap-1 font-semibold text-live-glow hover:underline"
                     >
                       iplt20.com
                       <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -476,10 +488,10 @@ export default function IplScheduleAndTable({
                 </p>
               </div>
               <Link
-                to={isSimulated ? '/ipl-simulation' : '/'}
+                to="/cricket/ipl"
                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-live-glow hover:underline"
               >
-                View Full Table
+                Full IPL Hub
                 <ArrowRight className="h-3 w-3" aria-hidden="true" />
               </Link>
             </div>

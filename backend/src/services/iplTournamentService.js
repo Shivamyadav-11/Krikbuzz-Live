@@ -610,12 +610,29 @@ class IplTournamentService {
     const table = this.computeStandingsAndForm(nextFixtures);
     this.emit('points_table_updated', { standings: table.standings, qualifiedTeams: table.qualifiedTeams });
 
-    if (fx.stage === 'Final' && champion) {
+      if (fx.stage === 'Final' && champion) {
       this.stopTimer();
       this.emit('champion_declared', { champion, runnerUp });
     } else {
       const advanced = await this.advancePlayoffs(nextMeta);
       nextMeta = advanced.meta;
+
+      const nextEligible =
+        (nextMeta.fixtures || []).find((f) => f.status === 'SCHEDULED') ||
+        (nextMeta.playoffs || []).find((f) => f.status === 'SCHEDULED') ||
+        null;
+      if (nextEligible) {
+        this.emit('next_match_scheduled', { fixture: nextEligible });
+      }
+      if (nextMeta.autoProgress === false) {
+        this.stopTimer();
+        nextMeta = await this.saveState(
+          { tournamentStatus: 'PAUSED' },
+          'PAUSED',
+          `Match ${fx.matchNumber} finished; auto-progression disabled — waiting for admin.`
+        );
+        this.emit('tournament_status', { status: 'PAUSED', autoProgress: false });
+      }
     }
 
     return { fixture: updatedFx, scorecard, meta: nextMeta };
@@ -634,24 +651,48 @@ class IplTournamentService {
         return null;
       }
 
-      // If no match is active, pick next SCHEDULED match
+      // If no match is active, atomically claim the earliest eligible SCHEDULED match
       if (!meta.activeMatchId) {
-        const nextFx =
-          (meta.fixtures || []).find((f) => f.status === 'SCHEDULED') ||
-          (meta.playoffs || []).find((f) => f.status === 'SCHEDULED');
-        if (!nextFx) {
-          const adv = await this.advancePlayoffs(meta);
-          const nextPo = (adv.meta.playoffs || []).find((f) => f.status === 'SCHEDULED');
-          if (!nextPo) {
-            this.stopTimer();
-            return null;
+        const nowMs = Date.now();
+        const allowFuture = Boolean(meta.allowFutureOverride);
+        const isEligible = (f) =>
+          f.status === 'SCHEDULED' && (allowFuture || !f.scheduledAt || new Date(f.scheduledAt).getTime() <= nowMs);
+
+        let activeFx =
+          (meta.fixtures || []).find(isEligible) ||
+          (meta.playoffs || []).find(isEligible);
+
+        if (!activeFx) {
+          const allLeagueDone = (meta.fixtures || []).every((f) => f.status === 'COMPLETED' || f.status === 'ABANDONED');
+          if (allLeagueDone) {
+            const adv = await this.advancePlayoffs(meta);
+            meta = adv.meta;
+            activeFx = (meta.playoffs || []).find(isEligible);
           }
-          meta = adv.meta;
         }
-        const activeFx =
-          (meta.fixtures || []).find((f) => f.status === 'SCHEDULED') ||
-          (meta.playoffs || []).find((f) => f.status === 'SCHEDULED');
-        if (!activeFx) return null;
+        if (!activeFx) {
+          const hasFuture =
+            (meta.fixtures || []).some((f) => f.status === 'SCHEDULED') ||
+            (meta.playoffs || []).some((f) => f.status === 'SCHEDULED');
+          if (hasFuture && !allowFuture) {
+            return { status: 'WAITING_FOR_SCHEDULED_DATE', message: 'Next scheduled IPL match date has not arrived yet.' };
+          }
+          this.stopTimer();
+          return null;
+        }
+
+        // Atomic claim prevents two concurrent callers from starting duplicate matches
+        const claimed = await Match.findOneAndUpdate(
+          {
+            matchId: STATE_DOC_ID,
+            $or: [{ 'metadata.activeMatchId': null }, { 'metadata.activeMatchId': { $exists: false } }],
+          },
+          { $set: { 'metadata.activeMatchId': activeFx.matchId } },
+          { new: true }
+        ).lean();
+        if (!claimed) {
+          return { status: 'ALREADY_CLAIMED', message: 'Another runner already claimed the next match.' };
+        }
 
         await this.createLiveMatchRecord(activeFx);
         const loc = this.findFixture(meta, activeFx.matchId);
@@ -848,7 +889,13 @@ class IplTournamentService {
     }
   }
 
-  async startTournament({ ballIntervalMs } = {}) {
+  async startTournament({ ballIntervalMs, allowFutureOverride, autoProgress } = {}) {
+    if (process.env.NODE_ENV === 'production' && process.env.IPL_SIM_ALLOW_PROD !== 'true') {
+      return {
+        status: 'BLOCKED_IN_PROD',
+        message: 'Set IPL_SIM_ALLOW_PROD=true explicitly after verifying target database to run simulation in production.',
+      };
+    }
     if (this.timer) {
       return { status: 'ALREADY_RUNNING', message: 'Tournament simulation is already running.' };
     }
@@ -864,14 +911,33 @@ class IplTournamentService {
     }
 
     const intervalMs = Math.max(200, Math.min(10000, Number(ballIntervalMs || meta.ballIntervalMs) || DEFAULT_BALL_INTERVAL_MS));
+    const nextAutoProgress = typeof autoProgress === 'boolean' ? autoProgress : meta.autoProgress !== false;
+    const nextAllowFuture = typeof allowFutureOverride === 'boolean' ? allowFutureOverride : Boolean(meta.allowFutureOverride);
     await this.saveState(
-      { tournamentStatus: 'RUNNING', ballIntervalMs: intervalMs },
+      {
+        tournamentStatus: 'RUNNING',
+        ballIntervalMs: intervalMs,
+        autoProgress: nextAutoProgress,
+        allowFutureOverride: nextAllowFuture,
+      },
       'LIVE',
-      `Tournament simulation STARTED (ball interval: ${intervalMs}ms).`
+      `Tournament simulation STARTED (ball interval: ${intervalMs}ms, autoProgress: ${nextAutoProgress}, futureOverride: ${nextAllowFuture}).`
     );
     this.scheduleTimer(intervalMs);
-    this.emit('tournament_status', { status: 'RUNNING', ballIntervalMs: intervalMs });
-    return { status: 'RUNNING', ballIntervalMs: intervalMs, lockBackend: lock.backend };
+    this.emit('tournament_status', {
+      status: 'RUNNING',
+      ballIntervalMs: intervalMs,
+      autoProgress: nextAutoProgress,
+      allowFutureOverride: nextAllowFuture,
+    });
+    return { status: 'RUNNING', ballIntervalMs: intervalMs, autoProgress: nextAutoProgress, allowFutureOverride: nextAllowFuture, lockBackend: lock.backend };
+  }
+
+  async setAutoProgress(enabled) {
+    const val = Boolean(enabled);
+    await this.saveState({ autoProgress: val }, undefined, `Auto-progression ${val ? 'ENABLED' : 'DISABLED'}.`);
+    this.emit('tournament_status', { autoProgress: val });
+    return { autoProgress: val };
   }
 
   async pauseSimulation() {
@@ -889,19 +955,20 @@ class IplTournamentService {
     return this.startTournament();
   }
 
-  async startNextMatch() {
+  async startNextMatch({ allowFutureOverride = false } = {}) {
     const meta = await this.ensureInitialized();
     if (meta.activeMatchId) {
       return { status: 'MATCH_ACTIVE', matchId: meta.activeMatchId, message: 'A simulated match is already active.' };
     }
-    const nextFx =
-      (meta.fixtures || []).find((f) => f.status === 'SCHEDULED') ||
-      (meta.playoffs || []).find((f) => f.status === 'SCHEDULED');
-    if (!nextFx) {
-      return { status: 'NO_MATCHES', message: 'No scheduled matches remaining.' };
+    if (allowFutureOverride) {
+      await this.saveState({ allowFutureOverride: true });
     }
-    await this.stepOnce();
-    return { status: 'STARTED', matchId: nextFx.matchId };
+    const stepRes = await this.stepOnce();
+    if (!stepRes) {
+      return { status: 'NO_MATCHES', message: 'No eligible scheduled matches remaining.' };
+    }
+    if (stepRes.status === 'WAITING_FOR_SCHEDULED_DATE') return stepRes;
+    return { status: 'STARTED', matchId: stepRes.matchId };
   }
 
   async setBallInterval(intervalMs) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Bot, Mic, MicOff, Send, Sparkles, ShieldCheck } from 'lucide-react';
 import { useMatch } from '../context/MatchContext';
@@ -26,6 +26,24 @@ export default function AskMatchPage() {
   ]);
   const [asking, setAsking] = useState(false);
   const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState('');
+  const recognitionRef = useRef(null);
+  const voiceSupported =
+    typeof window !== 'undefined' &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // Ignore
+        }
+        recognitionRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (id && id !== activeMatchId) setActiveMatchId(id);
@@ -64,35 +82,80 @@ export default function AskMatchPage() {
   };
 
   const handleVoiceInput = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setHistory((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          text: 'Voice recognition is not supported in this browser. Please type your question.',
-          isError: true,
-        },
-      ]);
+    setVoiceError('');
+    if (listening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        setListening(false);
+      }
       return;
     }
 
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'en-US';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setVoiceError(
+        'Voice input is not supported in this browser. Please type your question below (supported on Android Chrome / Chrome).'
+      );
+      return;
+    }
 
-    setListening(true);
-    recognition.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript || '';
-      if (transcript) {
-        setQuestion(transcript);
-        askQuestion(transcript);
-      }
-    };
-    recognition.onerror = () => setListening(false);
-    recognition.onend = () => setListening(false);
-    recognition.start();
+    try {
+      const recognition = new SpeechRecognition();
+      recognitionRef.current = recognition;
+      // Android Chrome supports navigator.language (e.g. en-IN / en-US) and interimResults
+      recognition.lang = (typeof navigator !== 'undefined' && navigator.language) || 'en-IN';
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+
+      let finalTranscript = '';
+      setListening(true);
+
+      recognition.onresult = (event) => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          const text = event.results[i]?.[0]?.transcript || '';
+          if (event.results[i].isFinal) {
+            finalTranscript += text;
+          } else {
+            interim += text;
+          }
+        }
+        const preview = (finalTranscript || interim).trim();
+        if (preview) setQuestion(preview);
+      };
+
+      recognition.onerror = (event) => {
+        const code = event?.error;
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          setVoiceError('Microphone permission denied. Allow mic access in browser settings or type your question.');
+        } else if (code === 'no-speech') {
+          setVoiceError('No speech detected. Tap the mic and try again.');
+        } else if (code === 'audio-capture') {
+          setVoiceError('No microphone found on this device. Please type your question.');
+        } else if (code === 'network') {
+          setVoiceError('Voice service unavailable offline. Please type your question.');
+        } else {
+          setVoiceError('Could not capture voice input. Please try again or type your question.');
+        }
+        setListening(false);
+      };
+
+      recognition.onend = () => {
+        setListening(false);
+        recognitionRef.current = null;
+        const clean = finalTranscript.trim();
+        if (clean) {
+          askQuestion(clean);
+        }
+      };
+
+      recognition.start();
+    } catch {
+      setListening(false);
+      setVoiceError('Could not start voice recognition on this device. Please type your question.');
+    }
   };
 
   return (
@@ -172,6 +235,20 @@ export default function AskMatchPage() {
           )}
         </div>
 
+        {(!voiceSupported || voiceError) && (
+          <div
+            role={voiceError ? 'alert' : 'status'}
+            className={`border-t px-3 py-2 text-xs sm:px-4 ${
+              voiceError
+                ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                : 'border-navy-700 bg-navy-900/70 text-slate-300'
+            }`}
+          >
+            {voiceError ||
+              'Voice input is not supported in this browser. Type your question below (best supported on Android Chrome / Chrome).'}
+          </div>
+        )}
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -182,11 +259,18 @@ export default function AskMatchPage() {
           <button
             type="button"
             onClick={handleVoiceInput}
+            disabled={!voiceSupported}
             className={`btn-secondary min-w-[44px] shrink-0 !px-3 ${
               listening ? '!border-rose-400 !bg-rose-500/20 !text-rose-200' : ''
             }`}
-            title="Voice input"
-            aria-label={listening ? 'Stop listening' : 'Ask with voice'}
+            title={voiceSupported ? 'Voice input (Android Chrome / Chrome)' : 'Voice input not supported'}
+            aria-label={
+              !voiceSupported
+                ? 'Voice input unavailable in this browser'
+                : listening
+                  ? 'Stop listening'
+                  : 'Ask with voice'
+            }
           >
             {listening ? <MicOff className="h-4 w-4" aria-hidden="true" /> : <Mic className="h-4 w-4" aria-hidden="true" />}
           </button>

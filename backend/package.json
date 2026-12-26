@@ -24,6 +24,7 @@
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.12.1",
     "redis": "^4.7.0",
+    "web-push": "^4.0.0",
     "ws": "^8.23.4"
   },
   "devDependencies": {

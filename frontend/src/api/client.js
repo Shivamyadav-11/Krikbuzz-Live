@@ -77,6 +77,15 @@ export const playersAPI = {
   get: (playerId) => api.get(`/api/players/${encodeURIComponent(playerId)}`).then((r) => r.data),
 };
 
+export const pushAPI = {
+  publicKey: () => api.get('/api/push/public-key').then((r) => r.data),
+  status: () => api.get('/api/push/status').then((r) => r.data),
+  subscribe: (subscription, matchId = 'demo') =>
+    api.post('/api/push/subscribe', { subscription, matchId }).then((r) => r.data),
+  unsubscribe: (endpoint) =>
+    api.delete('/api/push/unsubscribe', { data: { endpoint } }).then((r) => r.data),
+};
+
 export const adminAPI = {
   overview: () => api.get('/api/admin/overview').then((r) => r.data),
   users: () => api.get('/api/admin/users').then((r) => r.data),

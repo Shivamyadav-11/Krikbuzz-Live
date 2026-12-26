@@ -19,6 +19,7 @@ const {
 const simulator = require('./services/simulator');
 const fixtureSyncService = require('./services/fixtureSyncService');
 const { scoreOverPredictions, rescorePendingPredictions } = require('./services/predictionService');
+const { sendWicketNotification } = require('./services/pushService');
 const Match = require('./models/Match');
 const Ball = require('./models/Ball');
 const {
@@ -60,8 +61,15 @@ async function startServer() {
   });
 
   simulator.registerHooks({
-    onBall: (ballEvent) => {
+    onBall: (ballEvent, matchObj) => {
       broadcastBall(ballEvent.matchId, ballEvent);
+      if (ballEvent.isWicket) {
+        sendWicketNotification({
+          matchId: ballEvent.matchId,
+          ball: ballEvent,
+          match: matchObj,
+        }).catch(() => {});
+      }
     },
     onBallUpdate: (ballUpdate) => {
       broadcastBallUpdate(ballUpdate.matchId, ballUpdate);

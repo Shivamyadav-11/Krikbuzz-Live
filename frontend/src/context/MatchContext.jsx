@@ -51,6 +51,10 @@ export function MatchProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
+  const [isOffline, setIsOffline] = useState(
+    () => (typeof navigator !== 'undefined' ? !navigator.onLine : false)
+  );
+  const [offlineUpdatedAt, setOfflineUpdatedAt] = useState(null);
   const [lastScorePulse, setLastScorePulse] = useState(0);
   const [wicketAlertsEnabled, setWicketAlertsEnabled] = useState(
     () => typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted'
@@ -77,18 +81,44 @@ export function MatchProvider({ children }) {
     }
   }, []);
 
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
   const refreshScorecard = useCallback(async (matchId) => {
     try {
       const data = await matchAPI.scorecard(matchId);
       setScorecard(data);
+      setIsOffline(false);
+      setOfflineUpdatedAt(null);
+      const nowIso = new Date().toISOString();
       if (data?.match) {
         setMatch(data.match);
       }
       if (Array.isArray(data?.inningsSummaries)) {
         setInningsSummaries(data.inningsSummaries);
       }
+      writeOfflineCache(matchId, {
+        match: data?.match || matchRef.current,
+        scorecard: data,
+        inningsSummaries: Array.isArray(data?.inningsSummaries) ? data.inningsSummaries : [],
+        updatedAt: nowIso,
+      });
+      setLastUpdatedAt(nowIso);
     } catch {
-      // Ignore transient error
+      // If offline, restore cached scorecard without wiping existing view
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOffline(true);
+        const cached = readOfflineCache(matchId);
+        if (cached?.updatedAt) setOfflineUpdatedAt(cached.updatedAt);
+      }
     }
   }, []);
 
@@ -237,9 +267,21 @@ export function MatchProvider({ children }) {
         const currentCycleBalls = loadedBalls.filter((b) => Number(b.cycle || 1) === matchCycle);
         setBalls(currentCycleBalls);
 
+        const nowIso = new Date().toISOString();
+        setIsOffline(false);
+        setOfflineUpdatedAt(null);
+
         if (scRes) {
           setScorecard(scRes);
           setInningsSummaries(scRes.inningsSummaries || []);
+        }
+        if (loadedMatch || scRes) {
+          writeOfflineCache(matchId, {
+            match: loadedMatch,
+            scorecard: scRes || null,
+            inningsSummaries: scRes?.inningsSummaries || [],
+            updatedAt: nowIso,
+          });
         }
 
         const loadedChat = Array.isArray(chatRes?.messages) ? chatRes.messages : [];
@@ -257,13 +299,22 @@ export function MatchProvider({ children }) {
         setLeaderboard(loadedLb);
         setWinProbability(wpRes?.current || null);
         setWinProbHistory(Array.isArray(wpRes?.history) ? wpRes.history : []);
-        setLastUpdatedAt(new Date().toISOString());
+        setLastUpdatedAt(nowIso);
       } catch (err) {
         const offline = readOfflineCache(matchId);
-        if (offline?.match) {
-          setMatch(offline.match);
-          setError('Showing cached offline scoreboard. Attempting to reconnect...');
+        if (offline?.match || offline?.scorecard) {
+          setIsOffline(true);
+          if (offline.match) setMatch(offline.match);
+          if (offline.scorecard) setScorecard(offline.scorecard);
+          if (Array.isArray(offline.inningsSummaries)) {
+            setInningsSummaries(offline.inningsSummaries);
+          }
+          const ts = offline.updatedAt ? new Date(offline.updatedAt).toISOString() : null;
+          setOfflineUpdatedAt(ts);
+          if (ts) setLastUpdatedAt(ts);
+          setError('');
         } else {
+          setIsOffline(typeof navigator !== 'undefined' && !navigator.onLine);
           setError(err.friendlyMessage || 'Failed to load match data');
         }
       } finally {
@@ -473,6 +524,8 @@ export function MatchProvider({ children }) {
         loading,
         error,
         lastUpdatedAt,
+        isOffline,
+        offlineUpdatedAt,
         lastScorePulse,
         wicketAlertsEnabled,
         enableWicketAlerts,

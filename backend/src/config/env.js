@@ -64,6 +64,10 @@ const env = {
   leaderLockTtlMs: Math.max(2000, Number(process.env.LEADER_LOCK_TTL_MS) || 10000),
   leaderRenewIntervalMs: Math.max(500, Number(process.env.LEADER_RENEW_INTERVAL_MS) || 3000),
   leaderRetryIntervalMs: Math.max(500, Number(process.env.LEADER_RETRY_INTERVAL_MS) || 2000),
+  vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
+  vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
+  vapidSubject: process.env.VAPID_SUBJECT || 'mailto:admin@krikbuzz.live',
+  demoPushCooldownMs: Math.max(1000, Number(process.env.DEMO_PUSH_COOLDOWN_MS) || 60000),
 };
 
 module.exports = env;

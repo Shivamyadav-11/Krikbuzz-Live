@@ -1,14 +1,25 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ClipboardList, Sparkles } from 'lucide-react';
+import { ArrowLeft, ClipboardList, Sparkles, WifiOff } from 'lucide-react';
 import { useMatch } from '../context/MatchContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
 
 export default function ScorecardPage() {
   const { id = 'demo' } = useParams();
-  const { activeMatchId, setActiveMatchId, match, scorecard, inningsSummaries, loading, error, reloadMatch } =
-    useMatch();
+  const {
+    activeMatchId,
+    setActiveMatchId,
+    match,
+    scorecard,
+    inningsSummaries,
+    loading,
+    error,
+    isOffline,
+    offlineUpdatedAt,
+    lastUpdatedAt,
+    reloadMatch,
+  } = useMatch();
   const [selectedInnings, setSelectedInnings] = useState(1);
 
   useEffect(() => {
@@ -68,6 +79,24 @@ export default function ScorecardPage() {
           </div>
         )}
       </div>
+
+      {isOffline && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
+        >
+          <span className="flex items-center gap-2 font-semibold">
+            <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+            offline, last updated at{' '}
+            {offlineUpdatedAt || lastUpdatedAt
+              ? new Date(offlineUpdatedAt || lastUpdatedAt).toLocaleString()
+              : 'unknown time'}
+          </span>
+          <button type="button" onClick={reloadMatch} className="btn-secondary !px-3 !text-xs">
+            Retry
+          </button>
+        </div>
+      )}
 
       {error && (
         <div

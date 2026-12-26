@@ -7,6 +7,7 @@ const authRoutes = require('./routes/authRoutes');
 const matchRoutes = require('./routes/matchRoutes');
 const fixtureRoutes = require('./routes/fixtureRoutes');
 const { teamsRouter, playersRouter } = require('./routes/teamPlayerRoutes');
+const pushRoutes = require('./routes/pushRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const { AppError, notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
@@ -54,6 +55,7 @@ function createApp() {
   app.use('/api/fixtures', fixtureRoutes);
   app.use('/api/teams', teamsRouter);
   app.use('/api/players', playersRouter);
+  app.use('/api/push', pushRoutes);
   app.use('/api/admin', adminRoutes);
 
   app.use(notFoundHandler);

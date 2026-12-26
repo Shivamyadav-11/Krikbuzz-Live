@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, BellOff, Flame, MapPin, Radio, TrendingUp } from 'lucide-react';
+import { Flame, MapPin, Radio, TrendingUp } from 'lucide-react';
 import { getBallBadge, statusColor } from '../utils/format';
+import PushNotificationButton from './PushNotificationButton';
 
 export default function ScoreboardBanner({
   match,
@@ -96,29 +97,11 @@ export default function ScoreboardBanner({
           )}
         </div>
 
-        {onEnableAlerts && (
-          <button
-            type="button"
-            onClick={onEnableAlerts}
-            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-              wicketAlertsEnabled
-                ? 'border-live-bright/40 bg-live-bright/10 text-live-glow'
-                : 'border-navy-600 bg-navy-950/60 text-slate-200 hover:border-navy-500 hover:text-white'
-            }`}
-          >
-            {wicketAlertsEnabled ? (
-              <>
-                <Bell className="h-3.5 w-3.5" />
-                Wicket Alerts On
-              </>
-            ) : (
-              <>
-                <BellOff className="h-3.5 w-3.5" />
-                Enable Wicket Alerts
-              </>
-            )}
-          </button>
-        )}
+        <PushNotificationButton
+          matchId={match.matchId || 'demo'}
+          fallbackOnClick={onEnableAlerts}
+          fallbackEnabled={wicketAlertsEnabled}
+        />
       </div>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-12 lg:items-center">

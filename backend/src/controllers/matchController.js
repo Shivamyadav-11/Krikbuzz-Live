@@ -43,9 +43,20 @@ function sanitizeMatch(match) {
   return copy;
 }
 
-async function listMatches(_req, res, next) {
+async function listMatches(req, res, next) {
   try {
-    const matches = await Match.find({}).sort({ createdAt: 1 }).lean();
+    const query = {};
+    if (req.query.category === 'ipl' || req.query.excludeDemo === 'true' || req.query.public === 'true') {
+      // Exclude generic demo dummy matches and internal simulation state document
+      query.matchId = { $nin: ['demo', 'ind-aus-t20', 'ipl-2027-sim-state'] };
+    }
+    if (req.query.category === 'ipl') {
+      query['metadata.competitionType'] = 'IPL';
+    }
+    if (req.query.status) {
+      query.status = String(req.query.status).toUpperCase();
+    }
+    const matches = await Match.find(query).sort({ createdAt: 1 }).lean();
     return res.status(200).json({
       matches: matches.map(sanitizeMatch),
     });

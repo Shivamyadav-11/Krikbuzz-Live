@@ -8,6 +8,7 @@ import TeamsPage from './pages/TeamsPage';
 import TeamDetailPage from './pages/TeamDetailPage';
 import PlayerProfilePage from './pages/PlayerProfilePage';
 import LiveMatchPage from './pages/LiveMatchPage';
+import LiveIplRedirectPage from './pages/LiveIplRedirectPage';
 import ScorecardPage from './pages/ScorecardPage';
 import PredictionsPage from './pages/PredictionsPage';
 import LeaderboardPage from './pages/LeaderboardPage';
@@ -29,6 +30,7 @@ export default function App() {
         <Route path="/teams" element={<TeamsPage />} />
         <Route path="/teams/:teamId" element={<TeamDetailPage />} />
         <Route path="/players/:playerId" element={<PlayerProfilePage />} />
+        <Route path="/live" element={<LiveIplRedirectPage />} />
         <Route path="/match/:id" element={<LiveMatchPage />} />
         <Route path="/match/:id/scorecard" element={<ScorecardPage />} />
         <Route path="/match/:id/predictions" element={<PredictionsPage />} />

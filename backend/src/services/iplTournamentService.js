@@ -20,7 +20,11 @@ const {
 } = require('./scoringEngine');
 const { calculateIplPointsTable } = require('./iplPointsTableService');
 const { SyncLockManager } = require('./fixtureSyncService');
-const { broadcastTournamentEvent } = require('../sockets/wsServer');
+const {
+  broadcastTournamentEvent,
+  broadcastBall,
+  broadcastMatchStatus,
+} = require('../sockets/wsServer');
 
 const STATE_DOC_ID = 'ipl-2027-sim-state';
 const DEFAULT_BALL_INTERVAL_MS = 3000;
@@ -623,6 +627,7 @@ class IplTournamentService {
       result: updatedFx.result,
       currentScore: updatedFx.currentScore,
     });
+    broadcastMatchStatus({ matchId, status: 'COMPLETED', simulatorActive: false });
 
     const table = this.computeStandingsAndForm(nextFixtures);
     this.emit('points_table_updated', { standings: table.standings, qualifiedTeams: table.qualifiedTeams });
@@ -735,6 +740,7 @@ class IplTournamentService {
           `Match ${activeFx.matchNumber} (${activeFx.stage}) STARTED: ${activeFx.teamA.shortName} vs ${activeFx.teamB.shortName}`
         );
         this.emit('match_started', { fixture: startedFx });
+        broadcastMatchStatus({ matchId: activeFx.matchId, status: 'LIVE', simulatorActive: true });
       }
 
       const matchId = meta.activeMatchId;
@@ -796,6 +802,19 @@ class IplTournamentService {
         score: ballMeta.newTotalRuns,
         totalWickets: ballMeta.newTotalWickets,
         commentary: savedBall.commentary,
+      });
+
+      // Also broadcast directly on the Match room so existing Match Centre (/match/:id) updates live!
+      broadcastBall(matchId, {
+        ...savedBall.toObject(),
+        cycle: 1,
+        totalRuns: ballMeta.newTotalRuns,
+        totalWickets: ballMeta.newTotalWickets,
+        oversDisplay: ballMeta.newOversDisplay,
+        runRate: ballMeta.newRunRate,
+        isWicket: savedBall.wickets > 0,
+        isSimulated: true,
+        label: SIM_LABEL,
       });
 
       if (savedBall.wickets > 0) {

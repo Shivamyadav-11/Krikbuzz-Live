@@ -38,7 +38,7 @@ function writeOfflineCache(matchId, payload) {
 
 export function MatchProvider({ children }) {
   const [matches, setMatches] = useState([]);
-  const [activeMatchId, setActiveMatchId] = useState('demo');
+  const [activeMatchId, setActiveMatchId] = useState(null);
   const [match, setMatch] = useState(null);
   const [balls, setBalls] = useState([]);
   const [scorecard, setScorecard] = useState(null);
@@ -75,7 +75,20 @@ export function MatchProvider({ children }) {
   const refreshMatches = useCallback(async () => {
     try {
       const data = await matchAPI.list();
-      setMatches(Array.isArray(data?.matches) ? data.matches : Array.isArray(data) ? data : []);
+      const list = Array.isArray(data?.matches) ? data.matches : Array.isArray(data) ? data : [];
+      setMatches(list);
+      // Prefer any live IPL match over generic dummy demo matches
+      setActiveMatchId((prev) => {
+        if (prev && prev !== 'demo' && prev !== 'ind-aus-t20') return prev;
+        const liveIpl = list.find(
+          (m) =>
+            m.status === 'LIVE' &&
+            m.matchId !== 'demo' &&
+            m.matchId !== 'ind-aus-t20' &&
+            m.matchId !== 'ipl-2027-sim-state'
+        );
+        return liveIpl ? liveIpl.matchId : prev;
+      });
     } catch {
       // Keep existing list on transient errors
     }
@@ -233,6 +246,11 @@ export function MatchProvider({ children }) {
 
   const loadMatchData = useCallback(
     async (matchId) => {
+      if (!matchId) {
+        setLoading(false);
+        setMatch(null);
+        return;
+      }
       setLoading(true);
       setError('');
       seenSeqRef.current = new Set();
@@ -326,10 +344,18 @@ export function MatchProvider({ children }) {
 
   useEffect(() => {
     refreshMatches();
-    loadMatchData(activeMatchId);
+    if (activeMatchId) {
+      loadMatchData(activeMatchId);
+    } else {
+      setLoading(false);
+    }
   }, [activeMatchId, refreshMatches, loadMatchData]);
 
   useEffect(() => {
+    if (!activeMatchId) {
+      setConnectionState('idle');
+      return undefined;
+    }
     let closedByCleanup = false;
     let reconnectTimer = null;
     let attempt = 0;
@@ -530,10 +556,10 @@ export function MatchProvider({ children }) {
         wicketAlertsEnabled,
         enableWicketAlerts,
         refreshMatches,
-        refreshScorecard: () => refreshScorecard(activeMatchId),
-        refreshLeaderboard: () => refreshLeaderboard(activeMatchId),
+        refreshScorecard: () => (activeMatchId ? refreshScorecard(activeMatchId) : undefined),
+        refreshLeaderboard: () => (activeMatchId ? refreshLeaderboard(activeMatchId) : undefined),
         appendChat,
-        reloadMatch: () => loadMatchData(activeMatchId),
+        reloadMatch: () => (activeMatchId ? loadMatchData(activeMatchId) : undefined),
       }}
     >
       {children}

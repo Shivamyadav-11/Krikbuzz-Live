@@ -28,7 +28,7 @@ export default function SignupPage() {
     setSubmitting(true);
     try {
       await signup(name.trim(), email.trim(), password);
-      navigate('/match/demo', { replace: true });
+      navigate('/cricket/ipl', { replace: true });
     } catch (err) {
       setError(err.friendlyMessage || 'Could not create account.');
     } finally {

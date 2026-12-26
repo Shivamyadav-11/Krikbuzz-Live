@@ -123,24 +123,35 @@ function IplMatchCard({ match, group, onOpenDetail }) {
       </div>
 
       <div className="flex flex-wrap gap-2 pt-1">
-        <button
-          type="button"
-          disabled={group === 'UPCOMING'}
-          onClick={() => onOpenDetail(matchId, 'centre')}
-          className="btn-primary !min-h-[36px] !px-3 !py-1.5 !text-xs disabled:opacity-40"
-        >
-          <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-          Match Centre
-        </button>
-        <button
-          type="button"
-          disabled={group === 'UPCOMING'}
-          onClick={() => onOpenDetail(matchId, 'scorecard')}
-          className="btn-secondary !min-h-[36px] !px-3 !py-1.5 !text-xs disabled:opacity-40"
-        >
-          <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
-          Scorecard
-        </button>
+        {group === 'UPCOMING' ? (
+          <>
+            <button type="button" disabled className="btn-primary !min-h-[36px] !px-3 !py-1.5 !text-xs opacity-40">
+              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+              Match Centre
+            </button>
+            <button type="button" disabled className="btn-secondary !min-h-[36px] !px-3 !py-1.5 !text-xs opacity-40">
+              <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+              Scorecard
+            </button>
+          </>
+        ) : (
+          <>
+            <Link
+              to={`/match/${encodeURIComponent(matchId)}`}
+              className="btn-primary !min-h-[36px] !px-3 !py-1.5 !text-xs"
+            >
+              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+              Match Centre
+            </Link>
+            <Link
+              to={`/match/${encodeURIComponent(matchId)}/scorecard`}
+              className="btn-secondary !min-h-[36px] !px-3 !py-1.5 !text-xs"
+            >
+              <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+              Scorecard
+            </Link>
+          </>
+        )}
       </div>
     </article>
   );

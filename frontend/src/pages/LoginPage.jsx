@@ -7,7 +7,7 @@ export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = location.state?.from || '/match/demo';
+  const from = location.state?.from || '/cricket/ipl';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');

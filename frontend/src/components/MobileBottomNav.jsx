@@ -4,14 +4,16 @@ import { useMatch } from '../context/MatchContext';
 
 export default function MobileBottomNav() {
   const { activeMatchId } = useMatch();
-  const mid = activeMatchId || 'demo';
+  const mid = activeMatchId && activeMatchId !== 'demo' && activeMatchId !== 'ind-aus-t20'
+    ? activeMatchId
+    : null;
 
   const items = [
     { to: '/', label: 'Home', icon: Home, end: true },
-    { to: `/match/${mid}`, label: 'Live', icon: Activity, end: true },
+    { to: '/live', label: 'Live', icon: Activity },
     { to: '/cricket/ipl', label: 'Hub', icon: Trophy },
     { to: '/fixtures', label: 'Fixtures', icon: CalendarDays },
-    { to: `/match/${mid}/ask`, label: 'Ask AI', icon: Bot },
+    { to: mid ? `/match/${mid}/ask` : '/live', label: 'Ask AI', icon: Bot },
   ];
 
   return (

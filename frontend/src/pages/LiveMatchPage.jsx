@@ -35,7 +35,7 @@ const TABS = [
 ];
 
 export default function LiveMatchPage() {
-  const { id = 'demo' } = useParams();
+  const { id } = useParams();
   const { isAuthenticated, user } = useAuth();
   const {
     activeMatchId,
@@ -134,6 +134,21 @@ export default function LiveMatchPage() {
       setChatSending(false);
     }
   };
+
+  if (!id) {
+    return (
+      <EmptyState
+        icon={RefreshCw}
+        title="No Match Selected"
+        description="Choose a live IPL match from the schedule to open the Match Centre."
+        action={
+          <Link to="/cricket/ipl" className="btn-primary">
+            View IPL Schedule
+          </Link>
+        }
+      />
+    );
+  }
 
   if (loading && !match) {
     return (

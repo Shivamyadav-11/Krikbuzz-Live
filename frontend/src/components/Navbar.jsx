@@ -33,27 +33,30 @@ export default function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const navigate = useNavigate();
 
-  const mid = activeMatchId || 'demo';
+  const mid = activeMatchId && activeMatchId !== 'demo' && activeMatchId !== 'ind-aus-t20'
+    ? activeMatchId
+    : null;
 
   const desktopNav = [
     { to: '/', label: 'Home', end: true },
+    { to: '/live', label: 'Live' },
     { to: '/cricket/ipl', label: 'Cricket Hub' },
     { to: '/fixtures', label: 'Fixtures' },
     { to: '/teams', label: 'Teams', end: true },
-    { to: `/match/${mid}/ask`, label: 'Ask AI' },
+    { to: mid ? `/match/${mid}/ask` : '/live', label: 'Ask AI' },
   ];
 
   const mobileNav = [
     { to: '/', label: 'Home', icon: Home, end: true },
-    { to: `/match/${mid}`, label: 'Live Matches', icon: Activity, end: true },
+    { to: '/live', label: 'Live Matches', icon: Activity },
     { to: '/cricket/ipl', label: 'Cricket Hub', icon: Trophy },
     { to: '/fixtures', label: 'Fixtures', icon: CalendarDays },
     { to: '/teams', label: 'Teams', icon: Users },
-    { to: `/match/${mid}/scorecard`, label: 'Scorecard', icon: ClipboardList },
-    { to: `/match/${mid}/predictions`, label: 'Predictions', icon: Target },
-    { to: `/match/${mid}/leaderboard`, label: 'Leaderboard', icon: Trophy },
-    { to: `/match/${mid}/chat`, label: 'Fan Chat', icon: MessageSquare },
-    { to: `/match/${mid}/ask`, label: 'Ask AI', icon: Bot },
+    { to: mid ? `/match/${mid}/scorecard` : '/cricket/ipl', label: 'Scorecard', icon: ClipboardList },
+    { to: mid ? `/match/${mid}/predictions` : '/cricket/ipl', label: 'Predictions', icon: Target },
+    { to: mid ? `/match/${mid}/leaderboard` : '/cricket/ipl', label: 'Leaderboard', icon: Trophy },
+    { to: mid ? `/match/${mid}/chat` : '/cricket/ipl', label: 'Fan Chat', icon: MessageSquare },
+    { to: mid ? `/match/${mid}/ask` : '/live', label: 'Ask AI', icon: Bot },
   ];
 
   useEffect(() => {

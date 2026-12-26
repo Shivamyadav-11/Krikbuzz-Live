@@ -10,12 +10,14 @@ const TEST_DB_URI = 'mongodb://127.0.0.1:27017/krikbuzz_live_ipl_e2e_test';
 const createApp = require('../src/app');
 const { initWebSocketServer, closeWebSocketServer } = require('../src/sockets/wsServer');
 const iplTournamentService = require('../src/services/iplTournamentService');
+const Match = require('../src/models/Match');
 const Ball = require('../src/models/Ball');
 const { getTotalBallRuns } = require('../src/services/scoringEngine');
 
 let httpServer;
 let baseUrl;
 let wsUrl;
+let matchWsUrl;
 
 test.before(async () => {
   process.env.JWT_SECRET = 'test_jwt_secret_for_ipl_e2e_suite_at_least_32_chars';
@@ -29,6 +31,7 @@ test.before(async () => {
   const { port } = httpServer.address();
   baseUrl = `http://127.0.0.1:${port}`;
   wsUrl = `ws://127.0.0.1:${port}/ws?matchId=ipl-2027-sim`;
+  matchWsUrl = `ws://127.0.0.1:${port}/ws?matchId=ipl2027-sim-m01`;
 });
 
 test.after(async () => {
@@ -40,6 +43,19 @@ test.after(async () => {
 });
 
 test('E2E Acceptance: real timer + real ws automatically runs M1 -> completes -> updates points -> starts M2', async () => {
+  // Seed generic dummy demo match to assert public IPL listing excludes it while bare contract keeps it
+  await Match.create({
+    matchId: 'demo',
+    title: 'Mumbai Mavericks vs Bengaluru Royals',
+    status: 'LIVE',
+    teams: {
+      teamA: 'Mumbai Mavericks',
+      teamB: 'Bengaluru Royals',
+      batting: 'Mumbai Mavericks',
+      bowling: 'Bengaluru Royals',
+    },
+  });
+
   const events = [];
   const ws = new WebSocket(wsUrl);
   await new Promise((resolve, reject) => {
@@ -49,6 +65,21 @@ test('E2E Acceptance: real timer + real ws automatically runs M1 -> completes ->
   ws.on('message', (raw) => {
     try {
       events.push(JSON.parse(String(raw)));
+    } catch {
+      // ignore
+    }
+  });
+
+  // Also subscribe directly to the Match Centre room for Match 1
+  const matchEvents = [];
+  const matchWs = new WebSocket(matchWsUrl);
+  await new Promise((resolve, reject) => {
+    matchWs.once('open', resolve);
+    matchWs.once('error', reject);
+  });
+  matchWs.on('message', (raw) => {
+    try {
+      matchEvents.push(JSON.parse(String(raw)));
     } catch {
       // ignore
     }
@@ -77,6 +108,27 @@ test('E2E Acceptance: real timer + real ws automatically runs M1 -> completes ->
 
   await iplTournamentService.pauseSimulation();
   ws.close();
+  matchWs.close();
+
+  // Verify public IPL match filter excludes generic demo / ind-aus-t20 / state doc
+  const iplMatchesRes = await request(baseUrl).get('/api/matches').query({ category: 'ipl' });
+  assert.equal(iplMatchesRes.status, 200);
+  const iplIds = iplMatchesRes.body.matches.map((m) => m.matchId);
+  assert.ok(!iplIds.includes('demo'), 'category=ipl must exclude generic demo match');
+  assert.ok(!iplIds.includes('ind-aus-t20'), 'category=ipl must exclude ind-aus-t20');
+  assert.ok(!iplIds.includes('ipl-2027-sim-state'), 'category=ipl must exclude internal state doc');
+  assert.ok(iplIds.includes('ipl2027-sim-m01'), 'category=ipl must include IPL Match 1');
+
+  // Verify bare GET /api/matches contract still preserves demo match
+  const allMatchesRes = await request(baseUrl).get('/api/matches');
+  assert.equal(allMatchesRes.status, 200);
+  assert.ok(allMatchesRes.body.matches.some((m) => m.matchId === 'demo'), 'bare GET /api/matches keeps fixed contract');
+
+  // Verify Match Centre direct WebSocket room received live ball frames with score metadata
+  const directBallFrames = matchEvents.filter((e) => e.type === 'ball');
+  assert.ok(directBallFrames.length >= 1, 'Match Centre WS room must receive live ball frames');
+  assert.equal(typeof directBallFrames[0].totalRuns, 'number', 'Direct ball frame must include totalRuns');
+  assert.equal(typeof directBallFrames[0].oversDisplay, 'string', 'Direct ball frame must include oversDisplay');
 
   assert.ok(m1Completed, 'Match 1 must complete automatically via real timer');
   assert.ok(m2BallCount >= 2, `Match 2 must start automatically and generate balls (got ${m2BallCount})`);
@@ -129,5 +181,7 @@ test('E2E Acceptance: real timer + real ws automatically runs M1 -> completes ->
     m2PersistedBalls: m2BallCount,
     liveFixturesCount: liveFixtures.length,
     wsEventsReceived: events.length,
+    directMatchWsBallFrames: directBallFrames.length,
+    iplPublicIds: iplIds,
   }));
 });

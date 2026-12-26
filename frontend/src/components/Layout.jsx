@@ -33,7 +33,7 @@ export default function Layout({ children }) {
             Match Centre
           </p>
           <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-2">
-            <Link to="/match/demo" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
+            <Link to="/live" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
               Live Match
             </Link>
             <Link to="/fixtures" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
@@ -42,8 +42,8 @@ export default function Layout({ children }) {
             <Link to="/teams" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
               Teams
             </Link>
-            <Link to="/match/demo/ask" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
-              Ask AI
+            <Link to="/cricket/ipl" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
+              IPL 2027
             </Link>
             <Link to="/admin" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
               Admin

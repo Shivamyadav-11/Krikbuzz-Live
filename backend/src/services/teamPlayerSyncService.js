@@ -5,7 +5,12 @@ const SyncLog = require('../models/SyncLog');
 const { getRedisClient } = require('../config/redis');
 const { SyncLockManager } = require('./fixtureSyncService');
 const { getProviderById } = require('./providers');
-const { getAllOfficialCatalogTeams } = require('./providers/officialTeamsCatalog');
+const {
+  IPL_TEAMS,
+  FULL_MEMBER_TEAMS,
+  ASSOCIATE_T20I_TEAMS,
+  getAllOfficialCatalogTeams,
+} = require('./providers/officialTeamsCatalog');
 const {
   IPL_2027_FRANCHISES,
   IPL_2027_SOURCE_NAME,
@@ -63,8 +68,11 @@ class TeamPlayerSyncService {
     this.cache.clear();
   }
 
-  async syncTeams({ triggeredBy = 'admin' } = {}) {
-    const lockKey = 'krikbuzz:lock:teams:sync';
+  async syncTeams({ triggeredBy = 'admin', scope = 'all' } = {}) {
+    const normalizedScope = ['ipl', 'international', 'all'].includes(String(scope).toLowerCase())
+      ? String(scope).toLowerCase()
+      : 'all';
+    const lockKey = `krikbuzz:lock:teams:sync:${normalizedScope}`;
     const lock = await this.lockManager.acquire(lockKey, 120000);
     if (!lock.acquired) {
       return { status: 'SKIPPED', reason: 'Team sync already in progress' };
@@ -76,7 +84,7 @@ class TeamPlayerSyncService {
 
     const logDoc = await SyncLog.create({
       jobType: 'TEAM_SYNC',
-      sourceId: provider?.isConfigured() ? provider.id : 'official-registry',
+      sourceId: normalizedScope === 'ipl' ? 'ipl-official-registry' : provider?.isConfigured() ? provider.id : 'official-registry',
       status: 'RUNNING',
       startedAt,
       instanceId: this.instanceId,
@@ -85,8 +93,13 @@ class TeamPlayerSyncService {
     });
 
     try {
-      // 1. Upsert verified official registry (10 IPL + 12 Full Members + core Associates — ZERO fake players!)
-      const catalog = getAllOfficialCatalogTeams();
+      // 1. Upsert verified official registry scoped cleanly (ipl | international | all)
+      const catalog =
+        normalizedScope === 'ipl'
+          ? IPL_TEAMS
+          : normalizedScope === 'international'
+            ? [...FULL_MEMBER_TEAMS, ...ASSOCIATE_T20I_TEAMS]
+            : getAllOfficialCatalogTeams();
       for (const team of catalog) {
         stats.fetched += 1;
         if (!team.teamId || !team.name) {
@@ -133,7 +146,7 @@ class TeamPlayerSyncService {
       }
 
       // 2. Dynamically fetch complete supported countries/teams list from CricketData.org when configured
-      if (provider && provider.isConfigured()) {
+      if (normalizedScope !== 'ipl' && provider && provider.isConfigured()) {
         const dynamicCountries = await provider.fetchCountries({ offset: 0 });
         const existingAll = await Team.find({}).lean();
         for (const c of dynamicCountries) {

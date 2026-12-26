@@ -689,3 +689,4 @@ class Official2027Provider extends BaseFixtureProvider {
 module.exports = Official2027Provider;
 module.exports.VERIFIED_TEAMS = VERIFIED_TEAMS;
 module.exports.VERIFIED_COMPETITIONS = VERIFIED_COMPETITIONS;
+module.exports.buildVerifiedFixtures = buildVerifiedFixtures;

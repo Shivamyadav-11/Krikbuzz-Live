@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { Activity, Bot, CalendarDays, Home, Users } from 'lucide-react';
+import { Activity, Bot, CalendarDays, Home, Trophy } from 'lucide-react';
 import { useMatch } from '../context/MatchContext';
 
 export default function MobileBottomNav() {
@@ -9,8 +9,8 @@ export default function MobileBottomNav() {
   const items = [
     { to: '/', label: 'Home', icon: Home, end: true },
     { to: `/match/${mid}`, label: 'Live', icon: Activity, end: true },
+    { to: '/cricket/ipl', label: 'Hub', icon: Trophy },
     { to: '/fixtures', label: 'Fixtures', icon: CalendarDays },
-    { to: '/teams', label: 'Teams', icon: Users },
     { to: `/match/${mid}/ask`, label: 'Ask AI', icon: Bot },
   ];
 

@@ -624,6 +624,62 @@ async function adminSyncIpl2027(req, res, next) {
   }
 }
 
+async function adminSyncIplTeams(req, res, next) {
+  try {
+    const result = await teamPlayerSyncService.syncTeams({
+      scope: 'ipl',
+      triggeredBy: req.user?.email || 'admin',
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function adminSyncInternationalTeams(req, res, next) {
+  try {
+    const result = await teamPlayerSyncService.syncTeams({
+      scope: 'international',
+      triggeredBy: req.user?.email || 'admin',
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function adminSyncT20iSquads(req, res, next) {
+  try {
+    const result = await teamPlayerSyncService.syncSquads({
+      seriesId: req.body?.seriesId,
+      matchId: req.body?.matchId,
+      league: 'T20I',
+      format: 'T20I',
+      season: req.body?.season || '2027',
+      triggeredBy: req.user?.email || 'admin',
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function adminSyncTestSquads(req, res, next) {
+  try {
+    const result = await teamPlayerSyncService.syncSquads({
+      seriesId: req.body?.seriesId,
+      matchId: req.body?.matchId,
+      league: 'TEST',
+      format: 'TEST',
+      season: req.body?.season || '2025-27',
+      triggeredBy: req.user?.email || 'admin',
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   getIpl2027Meta,
   listTeams,
@@ -635,4 +691,8 @@ module.exports = {
   adminSyncSquads,
   adminSyncPlayers,
   adminSyncIpl2027,
+  adminSyncIplTeams,
+  adminSyncInternationalTeams,
+  adminSyncT20iSquads,
+  adminSyncTestSquads,
 };

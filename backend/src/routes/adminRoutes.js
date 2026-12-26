@@ -18,6 +18,10 @@ const {
   adminSyncSquads,
   adminSyncPlayers,
   adminSyncIpl2027,
+  adminSyncIplTeams,
+  adminSyncInternationalTeams,
+  adminSyncT20iSquads,
+  adminSyncTestSquads,
 } = require('../controllers/teamPlayerController');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 
@@ -45,5 +49,12 @@ router.post('/teams/sync', adminSyncTeams);
 router.post('/squads/sync', adminSyncSquads);
 router.post('/players/sync', adminSyncPlayers);
 router.post('/ipl-2027/sync', adminSyncIpl2027);
+
+// Unified Cricket Hub granular sync actions (ADMIN only)
+router.post('/sync/ipl-teams', adminSyncIplTeams);
+router.post('/sync/ipl-squads', adminSyncIpl2027);
+router.post('/sync/international-teams', adminSyncInternationalTeams);
+router.post('/sync/t20i-squads', adminSyncT20iSquads);
+router.post('/sync/test-squads', adminSyncTestSquads);
 
 module.exports = router;

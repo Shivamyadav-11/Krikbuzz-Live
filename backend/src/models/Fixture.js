@@ -82,6 +82,12 @@ const fixtureSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    competitionType: {
+      type: String,
+      enum: ['IPL', 'INTERNATIONAL', 'FRANCHISE', 'DOMESTIC'],
+      default: null,
+      index: true,
+    },
     season: {
       type: String,
       required: true,
@@ -173,6 +179,18 @@ const fixtureSchema = new mongoose.Schema(
     },
     currentScore: {
       type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    testContext: {
+      type: new mongoose.Schema(
+        {
+          day: { type: Number, default: null },
+          session: { type: String, default: null },
+          followOn: { type: Boolean, default: false },
+          inningsLabel: { type: String, default: null },
+        },
+        { _id: false }
+      ),
       default: null,
     },
     result: {

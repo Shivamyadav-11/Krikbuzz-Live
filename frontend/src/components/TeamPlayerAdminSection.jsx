@@ -31,12 +31,21 @@ export default function TeamPlayerAdminSection() {
     try {
       let res;
       if (action === 'teams') res = await adminAPI.syncTeams();
+      else if (action === 'iplTeams') res = await adminAPI.syncIplTeams();
+      else if (action === 'iplSquads') res = await adminAPI.syncIplSquads();
+      else if (action === 'intlTeams') res = await adminAPI.syncInternationalTeams();
+      else if (action === 't20iSquads') res = await adminAPI.syncT20iSquads({ seriesId, season });
+      else if (action === 'testSquads') res = await adminAPI.syncTestSquads({ seriesId, season });
       else if (action === 'ipl2027') res = await adminAPI.syncIpl2027();
       else if (action === 'squads') res = await adminAPI.syncSquads({ seriesId, league, format, season });
       else res = await adminAPI.syncPlayers({ search: playerSearch, maxPlayers: 10 });
+      const s = res.stats;
+      const statsText = s
+        ? ` (+${s.inserted ?? 0} ins / ~${s.updated ?? 0} upd / ${s.skipped ?? 0} skip / ${s.errors ?? 0} err)`
+        : '';
       setFeedback({
         type: res.status === 'FAILED' ? 'error' : 'success',
-        text: `${action.toUpperCase()} sync: ${res.status}${res.reason ? ` — ${res.reason}` : ''}${res.error ? ` — ${res.error}` : ''}`,
+        text: `${action.toUpperCase()} sync: ${res.status}${statsText}${res.reason ? ` — ${res.reason}` : ''}${res.error ? ` — ${res.error}` : ''}`,
       });
       await loadStatus();
     } catch (err) {
@@ -67,19 +76,43 @@ export default function TeamPlayerAdminSection() {
         <div className="flex flex-wrap gap-2">
           <button
             disabled={Boolean(busy)}
-            onClick={() => runSync('ipl2027')}
-            className="btn-primary !px-3 !py-1.5 !text-xs"
+            onClick={() => runSync('iplTeams')}
+            className="btn-secondary !px-3 !py-1.5 !text-xs"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${busy === 'ipl2027' ? 'animate-spin' : ''}`} />
-            Sync IPL 2027 Squads
+            <RefreshCw className={`h-3.5 w-3.5 ${busy === 'iplTeams' ? 'animate-spin' : ''}`} />
+            Sync IPL Teams
           </button>
           <button
             disabled={Boolean(busy)}
-            onClick={() => runSync('teams')}
+            onClick={() => runSync('iplSquads')}
+            className="btn-primary !px-3 !py-1.5 !text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${busy === 'iplSquads' ? 'animate-spin' : ''}`} />
+            Sync IPL Squads
+          </button>
+          <button
+            disabled={Boolean(busy)}
+            onClick={() => runSync('intlTeams')}
             className="btn-secondary !px-3 !py-1.5 !text-xs"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${busy === 'teams' ? 'animate-spin' : ''}`} />
-            Sync Teams
+            <RefreshCw className={`h-3.5 w-3.5 ${busy === 'intlTeams' ? 'animate-spin' : ''}`} />
+            Sync International Teams
+          </button>
+          <button
+            disabled={Boolean(busy)}
+            onClick={() => runSync('t20iSquads')}
+            className="btn-secondary !px-3 !py-1.5 !text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${busy === 't20iSquads' ? 'animate-spin' : ''}`} />
+            Sync T20I Squads
+          </button>
+          <button
+            disabled={Boolean(busy)}
+            onClick={() => runSync('testSquads')}
+            className="btn-secondary !px-3 !py-1.5 !text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${busy === 'testSquads' ? 'animate-spin' : ''}`} />
+            Sync Test Squads
           </button>
         </div>
       </div>

@@ -38,10 +38,8 @@ export default function Navbar() {
   const desktopNav = [
     { to: '/', label: 'Home', end: true },
     { to: `/match/${mid}`, label: 'Live', end: true },
+    { to: '/cricket/ipl', label: 'Cricket Hub' },
     { to: '/fixtures', label: 'Fixtures' },
-    { to: '/teams?tab=ipl', label: 'IPL' },
-    { to: '/teams?tab=t20i', label: 'T20' },
-    { to: '/teams?tab=test', label: 'Test' },
     { to: '/teams', label: 'Teams', end: true },
     { to: `/match/${mid}/ask`, label: 'Ask AI' },
   ];
@@ -49,8 +47,8 @@ export default function Navbar() {
   const mobileNav = [
     { to: '/', label: 'Home', icon: Home, end: true },
     { to: `/match/${mid}`, label: 'Live Matches', icon: Activity, end: true },
+    { to: '/cricket/ipl', label: 'Cricket Hub', icon: Trophy },
     { to: '/fixtures', label: 'Fixtures', icon: CalendarDays },
-    { to: '/teams?tab=ipl', label: 'IPL', icon: Trophy },
     { to: '/teams', label: 'Teams', icon: Users },
     { to: `/match/${mid}/scorecard`, label: 'Scorecard', icon: ClipboardList },
     { to: `/match/${mid}/predictions`, label: 'Predictions', icon: Target },

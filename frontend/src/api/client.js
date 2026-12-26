@@ -67,6 +67,11 @@ export const fixtureAPI = {
   get: (id) => api.get(`/api/fixtures/${id}`).then((r) => r.data),
 };
 
+export const cricketAPI = {
+  summary: () => api.get('/api/cricket/summary').then((r) => r.data),
+  category: (category, params = {}) => api.get(`/api/cricket/${category}`, { params }).then((r) => r.data),
+};
+
 export const teamsAPI = {
   ipl2027Meta: () => api.get('/api/teams/ipl-2027/meta').then((r) => r.data),
   list: (params = {}) => api.get('/api/teams', { params }).then((r) => r.data),
@@ -102,6 +107,11 @@ export const adminAPI = {
   teamSyncStatus: () => api.get('/api/admin/teams/sync-status').then((r) => r.data),
   syncTeams: () => api.post('/api/admin/teams/sync').then((r) => r.data),
   syncIpl2027: () => api.post('/api/admin/ipl-2027/sync').then((r) => r.data),
+  syncIplTeams: () => api.post('/api/admin/sync/ipl-teams').then((r) => r.data),
+  syncIplSquads: () => api.post('/api/admin/sync/ipl-squads').then((r) => r.data),
+  syncInternationalTeams: () => api.post('/api/admin/sync/international-teams').then((r) => r.data),
+  syncT20iSquads: (payload = {}) => api.post('/api/admin/sync/t20i-squads', payload).then((r) => r.data),
+  syncTestSquads: (payload = {}) => api.post('/api/admin/sync/test-squads', payload).then((r) => r.data),
   syncSquads: (payload) => api.post('/api/admin/squads/sync', payload).then((r) => r.data),
   syncPlayers: (payload) => api.post('/api/admin/players/sync', payload).then((r) => r.data),
   demoTeams: () => api.get('/api/admin/demo/teams').then((r) => r.data),

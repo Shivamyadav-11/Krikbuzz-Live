@@ -6,6 +6,7 @@ const healthRoutes = require('./routes/healthRoutes');
 const authRoutes = require('./routes/authRoutes');
 const matchRoutes = require('./routes/matchRoutes');
 const fixtureRoutes = require('./routes/fixtureRoutes');
+const cricketHubRoutes = require('./routes/cricketHubRoutes');
 const { teamsRouter, playersRouter } = require('./routes/teamPlayerRoutes');
 const pushRoutes = require('./routes/pushRoutes');
 const adminRoutes = require('./routes/adminRoutes');
@@ -53,6 +54,7 @@ function createApp() {
   app.use('/api/auth', authRoutes);
   app.use('/api/matches', matchRoutes);
   app.use('/api/fixtures', fixtureRoutes);
+  app.use('/api/cricket', cricketHubRoutes);
   app.use('/api/teams', teamsRouter);
   app.use('/api/players', playersRouter);
   app.use('/api/push', pushRoutes);

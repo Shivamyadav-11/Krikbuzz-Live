@@ -562,7 +562,6 @@ export default function IplLiveAndTable({
   }, [loadAll, loadOverviewOnly]);
 
   const liveDetail = overview?.liveMatchDetail || null;
-  const schedulerHealth = overview?.schedulerHealth || null;
   const combinedError = error || parentError || '';
   const completedMatches = useMemo(
     () => allFixtures.filter((f) => f.status === 'COMPLETED').slice().reverse(),
@@ -659,20 +658,9 @@ export default function IplLiveAndTable({
                   <div className="card p-6 text-center">
                     <Activity className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
                     <p className="mt-2 text-sm font-bold text-white">No IPL match is currently live.</p>
-                    {schedulerHealth?.safetyBlocked ? (
-                      <p className="mx-auto mt-2 max-w-lg text-xs text-amber-200">
-                        Live simulation is paused while connected to production Atlas (
-                        <strong className="font-mono text-white">
-                          {overview?.databaseTarget?.db || 'krikbuzz_live'}
-                        </strong>
-                        ) until a separate simulation database is configured. Official IPL 2027 dates
-                        have not yet been announced; the 70-match development schedule is listed below.
-                      </p>
-                    ) : (
-                      <p className="mt-1 text-xs text-slate-400">
-                        When the backend runner is active on a safe local database, the next IPL match starts automatically.
-                      </p>
-                    )}
+                    <p className="mt-1 text-xs text-slate-400">
+                      Upcoming matches will appear here when available.
+                    </p>
                   </div>
                 )}
               </div>
@@ -689,7 +677,7 @@ export default function IplLiveAndTable({
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Official BCCI match-by-match IPL 2027 dates are not yet announced. Dates shown below are simulated development schedule dates used for display order only — simulation starts automatically without waiting for future calendar dates.
+                  Official BCCI match-by-match IPL 2027 dates are not yet announced. Dates shown below are development schedule dates used for display order.
                 </p>
                 {dayGroups.length > 0 ? (
                   <div className="space-y-4">

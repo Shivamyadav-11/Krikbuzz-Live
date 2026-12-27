@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { iplSimAPI, WS_BASE } from '../api/client';
 import { MatchCardSkeleton } from './SkeletonLoader';
+import { safeCloseWebSocket } from '../utils/safeCloseWebSocket';
 
 function TeamBadge({ team, size = 'md' }) {
   const cls =
@@ -556,11 +557,7 @@ export default function IplLiveAndTable({
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (overviewTimer) clearTimeout(overviewTimer);
       if (fullTimer) clearTimeout(fullTimer);
-      try {
-        socket?.close();
-      } catch {
-        // Ignore
-      }
+      safeCloseWebSocket(socket);
     };
   }, [loadAll, loadOverviewOnly]);
 
@@ -663,18 +660,14 @@ export default function IplLiveAndTable({
                     <Activity className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
                     <p className="mt-2 text-sm font-bold text-white">No IPL match is currently live.</p>
                     {schedulerHealth?.safetyBlocked ? (
-                      <div className="mx-auto mt-2 max-w-lg space-y-2 text-xs text-amber-200">
-                        <p>
-                          Simulated IPL writes are intentionally blocked while the backend is connected to MongoDB Atlas (
-                          <strong className="font-mono text-white">
-                            {overview?.databaseTarget?.db || 'krikbuzz_live'}
-                          </strong>
-                          ).
-                        </p>
-                        <p className="rounded-lg border border-navy-700 bg-navy-950/80 px-3 py-2 font-mono text-[11px] text-live-glow">
-                          $env:MONGODB_URI=&quot;mongodb://127.0.0.1:27017/krikbuzz_live_sim&quot;; npm run dev --prefix backend
-                        </p>
-                      </div>
+                      <p className="mx-auto mt-2 max-w-lg text-xs text-amber-200">
+                        Live simulation is paused while connected to production Atlas (
+                        <strong className="font-mono text-white">
+                          {overview?.databaseTarget?.db || 'krikbuzz_live'}
+                        </strong>
+                        ) until a separate simulation database is configured. Official IPL 2027 dates
+                        have not yet been announced; the 70-match development schedule is listed below.
+                      </p>
                     ) : (
                       <p className="mt-1 text-xs text-slate-400">
                         When the backend runner is active on a safe local database, the next IPL match starts automatically.

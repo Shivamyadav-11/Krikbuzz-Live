@@ -18,6 +18,7 @@ import EmptyState from '../components/EmptyState';
 import IplLiveAndTable from '../components/IplLiveAndTable';
 import TestLiveAndSeries from '../components/TestLiveAndSeries';
 import WorldCup2027Page from './WorldCup2027Page';
+import { safeCloseWebSocket } from '../utils/safeCloseWebSocket';
 
 const CATEGORIES = [
   { id: 'ipl', label: 'IPL', subtitle: 'Franchise T20', icon: Trophy },
@@ -320,10 +321,11 @@ export default function CricketHubPage() {
     loadCategory();
   }, [loadCategory]);
 
-  // Smooth incremental real-time updates for Men's T20 & Test matches via existing plain WS
+  // Smooth incremental real-time updates for Men's Test matches via existing plain WS
+  // (T20 World Cup opens its own cwc-2027-sim WS inside WorldCup2027Page.)
   // Updates ONLY the affected fixture card in place (no loading spinner, no full array churn!)
   useEffect(() => {
-    if (category !== 't20' && category !== 'test') return undefined;
+    if (category !== 'test') return undefined;
     const wsUrl = WS_BASE.replace(/^http/, 'ws').replace(/\/$/, '') + `/ws?matchId=hub-${category}`;
     let socket = null;
     let closed = false;
@@ -382,11 +384,7 @@ export default function CricketHubPage() {
       closed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (syncTimer) clearTimeout(syncTimer);
-      try {
-        socket?.close();
-      } catch {
-        // Ignore
-      }
+      safeCloseWebSocket(socket);
     };
   }, [category, loadCategory]);
 

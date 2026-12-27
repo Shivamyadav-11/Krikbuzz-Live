@@ -745,6 +745,13 @@ class Cwc2027Service {
     this.starting = true;
     let acquiredLock = null;
     try {
+      if (process.env.NODE_ENV === 'production' && process.env.IPL_SIM_ALLOW_PROD !== 'true') {
+        return {
+          status: 'BLOCKED_IN_PROD',
+          message:
+            'CWC 2027 simulation is blocked in production unless IPL_SIM_ALLOW_PROD=true with a separate isolated simulation database.',
+        };
+      }
       await this.ensureSimDbConnected();
       this.getDbModels();
       if (this.timer) return { status: 'ALREADY_RUNNING' };

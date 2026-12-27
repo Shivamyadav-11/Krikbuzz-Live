@@ -50,7 +50,13 @@ const env = {
   commentaryBatchMaxWaitMs: Math.max(500, Number(process.env.COMMENTARY_BATCH_MAX_WAIT_MS) || 8000),
   simulatorEnabled: process.env.SIMULATOR_ENABLED !== 'false',
   simulatorIntervalMs: Math.max(1000, Number(process.env.SIMULATOR_INTERVAL_MS) || 3000),
-  iplSimAutoStart: process.env.IPL_SIM_AUTO_START !== 'false',
+  iplSimAutoStart:
+    process.env.IPL_SIM_AUTO_START === 'true'
+      ? true
+      : process.env.IPL_SIM_AUTO_START === 'false'
+        ? false
+        : !isProduction,
+  iplSimAllowProd: process.env.IPL_SIM_ALLOW_PROD === 'true',
   iplSimIntervalMs: Math.max(200, Number(process.env.IPL_SIM_INTERVAL_MS) || 3000),
   iplSimMongoUri: process.env.IPL_SIM_MONGODB_URI || '',
   adminName: process.env.ADMIN_NAME || 'Match Admin',

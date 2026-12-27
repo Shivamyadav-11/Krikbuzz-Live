@@ -129,6 +129,8 @@ async function startServer() {
           .startTournament({ ballIntervalMs: env.iplSimIntervalMs })
           .then((res) => console.log(`[TEST-SIM] Auto-start result: ${res?.status || 'UNKNOWN'}${res?.reason ? ` (${res.reason})` : ''}`))
           .catch((err) => console.warn('[TEST-SIM] Auto-start skipped:', err.message));
+      } else {
+        console.log('[SIM] Tournament auto-start disabled (IPL_SIM_AUTO_START is not enabled for this environment).');
       }
     },
     onLoseLeadership: () => {

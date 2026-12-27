@@ -27,13 +27,17 @@ function isAtlasHost(host = '') {
 
 function canReuseSharedConnection() {
   if (!mongoose.connection || mongoose.connection.readyState !== 1) return false;
-  if (process.env.NODE_ENV === 'production') return true;
-  if (process.env.ALLOW_ATLAS_IPL_SIM === 'true') return true;
-  const check = validateSimDbTarget({
-    host: mongoose.connection.host,
-    dbName: mongoose.connection.name,
-  });
-  return check.safe;
+  const host = mongoose.connection.host || '';
+  const dbName = mongoose.connection.name || '';
+  const isOriginalDb = FORBIDDEN_DB_NAMES.has(String(dbName || '').toLowerCase());
+  // NEVER allow simulated writes against production/original krikbuzz_live or system databases
+  if (isOriginalDb) return false;
+  const isAtlas = isAtlasHost(host);
+  if (isAtlas && process.env.ALLOW_ATLAS_IPL_SIM !== 'true') return false;
+  if (process.env.NODE_ENV === 'production' && process.env.IPL_SIM_ALLOW_PROD !== 'true') {
+    return false;
+  }
+  return Boolean(dbName);
 }
 
 async function waitForMongooseReady(timeoutMs = 15000) {
@@ -257,6 +261,8 @@ function buildSharedModelsPayload() {
   const isProd = process.env.NODE_ENV === 'production';
   const isAtlas = isAtlasHost(host);
   const isOriginalDb = FORBIDDEN_DB_NAMES.has(String(db || '').toLowerCase());
+  const prodAllowed = !isProd || process.env.IPL_SIM_ALLOW_PROD === 'true';
+  const atlasAllowed = !isAtlas || process.env.ALLOW_ATLAS_IPL_SIM === 'true';
   return {
     Match,
     Ball,
@@ -270,7 +276,7 @@ function buildSharedModelsPayload() {
       isOriginalDb,
       dedicated: false,
       shared: true,
-      safe: isProd || process.env.ALLOW_ATLAS_IPL_SIM === 'true' || (!isAtlas && !isOriginalDb && Boolean(db)),
+      safe: Boolean(db) && !isOriginalDb && atlasAllowed && prodAllowed,
     },
   };
 }
@@ -292,21 +298,36 @@ async function ensureSimDbConnected({ simUri = '', timeoutMs = 15000 } = {}) {
 
   if (configuredUri) {
     if (isProd && isLocalhostUri(configuredUri)) {
-      console.warn(
-        '[SIM-DB] Ignoring localhost IPL_SIM_MONGODB_URI in production; reusing shared Mongoose connection.'
+      throw new Error(
+        'Safety block: Refusing to use localhost IPL_SIM_MONGODB_URI in production and refusing to fall back to the shared production database. Configure a separate production simulation database URI.'
       );
-    } else {
-      return connectIplSimDb(configuredUri);
     }
+    return connectIplSimDb(configuredUri);
   }
 
+  // Never silently fall back to production/Atlas or original krikbuzz_live database
   await waitForMongooseReady(timeoutMs);
   if (!canReuseSharedConnection()) {
+    const dbName = mongoose.connection?.name || '';
+    const isOriginalDb = FORBIDDEN_DB_NAMES.has(String(dbName || '').toLowerCase());
+    if (isOriginalDb) {
+      throw new Error(
+        `Safety block: Refusing to run simulation writes against protected database "${dbName}". Configure IPL_SIM_MONGODB_URI to a separate isolated simulation database.`
+      );
+    }
+    if (isProd && process.env.IPL_SIM_ALLOW_PROD !== 'true') {
+      throw new Error(
+        'Safety block: Production simulation is disabled (IPL_SIM_ALLOW_PROD must be "true" with a separate simulation database).'
+      );
+    }
     const check = validateSimDbTarget({
       host: mongoose.connection.host,
-      dbName: mongoose.connection.name,
+      dbName,
     });
-    throw new Error(check.reason || 'Shared MongoDB connection is not allowed for simulation writes.');
+    throw new Error(
+      check.reason ||
+        'Safety block: Shared MongoDB connection is not allowed for simulation writes. Configure IPL_SIM_MONGODB_URI to an isolated simulation database.'
+    );
   }
   return buildSharedModelsPayload();
 }
@@ -338,6 +359,8 @@ function getSimDatabaseTargetInfo() {
   const isAtlas = isAtlasHost(host);
   const isOriginalDb = FORBIDDEN_DB_NAMES.has(String(db || '').toLowerCase());
   const ready = mongoose.connection?.readyState === 1;
+  const prodAllowed = !isProd || process.env.IPL_SIM_ALLOW_PROD === 'true';
+  const atlasAllowed = !isAtlas || process.env.ALLOW_ATLAS_IPL_SIM === 'true';
   return {
     host: host || null,
     db: db || null,
@@ -346,7 +369,7 @@ function getSimDatabaseTargetInfo() {
     dedicated: false,
     shared: true,
     ready,
-    safe: ready && (isProd || process.env.ALLOW_ATLAS_IPL_SIM === 'true' || (!isAtlas && !isOriginalDb && Boolean(db))),
+    safe: ready && Boolean(db) && !isOriginalDb && atlasAllowed && prodAllowed,
   };
 }
 

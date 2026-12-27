@@ -2,19 +2,28 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const EventEmitter = require('node:events');
 const mongoose = require('mongoose');
+const request = require('supertest');
 
 const TEST_DB_URI = 'mongodb://127.0.0.1:27017/krikbuzz_live_prod_sim_test';
+const DEDICATED_SIM_URI = 'mongodb://127.0.0.1:27017/krikbuzz_live_sim_audit_test';
 
+const createApp = require('../src/app');
 const env = require('../src/config/env');
 const {
   isLocalhostUri,
   waitForMongooseReady,
   ensureSimDbConnected,
+  connectIplSimDb,
   getSimModels,
   getSimDatabaseTargetInfo,
+  validateSimDbTarget,
   closeIplSimDb,
 } = require('../src/services/iplSimDb');
 const { SyncLockManager } = require('../src/services/fixtureSyncService');
+const {
+  answerMatchQuestion,
+  generateAndStoreInningsSummary,
+} = require('../src/services/aiService');
 const iplTournamentService = require('../src/services/iplTournamentService');
 const cwc2027Service = require('../src/services/cwc2027Service');
 const testMatchService = require('../src/services/testMatchService');
@@ -24,22 +33,34 @@ const Ball = require('../src/models/Ball');
 const ORIG_NODE_ENV = process.env.NODE_ENV;
 const ORIG_SIM_URI = process.env.IPL_SIM_MONGODB_URI;
 const ORIG_ALLOW_PROD = process.env.IPL_SIM_ALLOW_PROD;
+const ORIG_ALLOW_ATLAS = process.env.ALLOW_ATLAS_IPL_SIM;
 
-test.before(async () => {
-  await mongoose.connect(TEST_DB_URI, { serverSelectionTimeoutMS: 5000 });
-  await mongoose.connection.dropDatabase();
-});
+let app;
 
-test.afterEach(() => {
-  iplTournamentService.stopTimer();
-  cwc2027Service.stopTimer();
-  testMatchService.stopTimer();
+function restoreEnv() {
   if (ORIG_NODE_ENV === undefined) delete process.env.NODE_ENV;
   else process.env.NODE_ENV = ORIG_NODE_ENV;
   if (ORIG_SIM_URI === undefined) delete process.env.IPL_SIM_MONGODB_URI;
   else process.env.IPL_SIM_MONGODB_URI = ORIG_SIM_URI;
   if (ORIG_ALLOW_PROD === undefined) delete process.env.IPL_SIM_ALLOW_PROD;
   else process.env.IPL_SIM_ALLOW_PROD = ORIG_ALLOW_PROD;
+  if (ORIG_ALLOW_ATLAS === undefined) delete process.env.ALLOW_ATLAS_IPL_SIM;
+  else process.env.ALLOW_ATLAS_IPL_SIM = ORIG_ALLOW_ATLAS;
+}
+
+test.before(async () => {
+  process.env.JWT_SECRET = 'test_jwt_secret_for_prod_sim_audit_32chars';
+  await mongoose.connect(TEST_DB_URI, { serverSelectionTimeoutMS: 5000 });
+  await mongoose.connection.dropDatabase();
+  app = createApp();
+});
+
+test.afterEach(async () => {
+  iplTournamentService.stopTimer();
+  cwc2027Service.stopTimer();
+  testMatchService.stopTimer();
+  await closeIplSimDb();
+  restoreEnv();
 });
 
 test.after(async () => {
@@ -51,40 +72,34 @@ test.after(async () => {
   await mongoose.disconnect();
 });
 
-test('env.iplSimMongoUri does not default to hardcoded localhost URI', () => {
-  assert.equal(ORIG_SIM_URI ? env.iplSimMongoUri : env.iplSimMongoUri, ORIG_SIM_URI || '');
+test('env.iplSimMongoUri does not default to localhost and IPv6/Atlas detection is exact', () => {
+  assert.equal(env.iplSimMongoUri, ORIG_SIM_URI || '');
   assert.equal(isLocalhostUri('mongodb://127.0.0.1:27017/krikbuzz_live_sim'), true);
   assert.equal(isLocalhostUri('mongodb://localhost:27017/krikbuzz_live_sim'), true);
   assert.equal(isLocalhostUri('mongodb://[::1]:27017/krikbuzz_live_sim'), true);
   assert.equal(isLocalhostUri('mongodb+srv://user:pass@cluster.mongodb.net/krikbuzz_live'), false);
+  assert.equal(validateSimDbTarget({ uri: 'mongodb+srv://u:p@c.mongodb.net/krikbuzz_live' }).safe, false);
 });
 
-test('production mode ignores accidental localhost IPL_SIM_MONGODB_URI and reuses shared Mongoose connection', async () => {
+test('production blocks all 3 simulators when IPL_SIM_ALLOW_PROD is false/unset', async () => {
   process.env.NODE_ENV = 'production';
-  process.env.IPL_SIM_MONGODB_URI = 'mongodb://127.0.0.1:27017/krikbuzz_live_sim';
+  delete process.env.IPL_SIM_ALLOW_PROD;
 
-  const result = await ensureSimDbConnected();
-  assert.equal(result.dedicated, false);
-  assert.equal(result.target.shared, true);
-  assert.equal(result.target.safe, true);
-  assert.equal(result.Match, Match);
-  assert.equal(result.Ball, Ball);
+  assert.equal((await iplTournamentService.startTournament({ ballIntervalMs: 5000 })).status, 'BLOCKED_IN_PROD');
+  assert.equal((await cwc2027Service.startTournament({ ballIntervalMs: 5000 })).status, 'BLOCKED_IN_PROD');
+  assert.equal((await testMatchService.startTournament({ ballIntervalMs: 5000 })).status, 'BLOCKED_IN_PROD');
 
-  const models = getSimModels();
-  assert.ok(models);
-  assert.equal(models.dedicated, false);
-  assert.equal(getSimDatabaseTargetInfo().safe, true);
+  process.env.IPL_SIM_ALLOW_PROD = 'false';
+  assert.equal((await iplTournamentService.startTournament({ ballIntervalMs: 5000 })).status, 'BLOCKED_IN_PROD');
+  assert.equal((await cwc2027Service.startTournament({ ballIntervalMs: 5000 })).status, 'BLOCKED_IN_PROD');
+  assert.equal((await testMatchService.startTournament({ ballIntervalMs: 5000 })).status, 'BLOCKED_IN_PROD');
 });
 
-test('waitForMongooseReady resolves immediately when connected and waits if connecting', async () => {
-  const ready = await waitForMongooseReady(2000);
-  assert.equal(ready.readyState, 1);
-
-  // Verify waiting behavior using a temporary fake connection event emitter
+test('production strictly refuses Atlas krikbuzz_live and localhost IPL_SIM_MONGODB_URI with zero silent fallback', async () => {
   const origDesc = Object.getOwnPropertyDescriptor(mongoose, 'connection');
   const fakeConn = new EventEmitter();
-  fakeConn.readyState = 2;
-  fakeConn.host = 'fake-atlas.mongodb.net';
+  fakeConn.readyState = 1;
+  fakeConn.host = 'krikbuzzcluster.iwlpuxm.mongodb.net';
   fakeConn.name = 'krikbuzz_live';
 
   Object.defineProperty(mongoose, 'connection', {
@@ -93,32 +108,53 @@ test('waitForMongooseReady resolves immediately when connected and waits if conn
   });
 
   try {
-    const waitPromise = waitForMongooseReady(2000);
+    process.env.NODE_ENV = 'production';
+    process.env.IPL_SIM_ALLOW_PROD = 'true';
+    process.env.ALLOW_ATLAS_IPL_SIM = 'true';
+    delete process.env.IPL_SIM_MONGODB_URI;
+
+    // Even with both flags true, protected database "krikbuzz_live" is NEVER writable for simulations
+    assert.equal(getSimModels(), null);
+    assert.equal(getSimDatabaseTargetInfo().safe, false);
+    await assert.rejects(() => ensureSimDbConnected(), /protected database "krikbuzz_live"/i);
+
+    // Localhost IPL_SIM_MONGODB_URI in production fails explicitly instead of falling back to Atlas
+    process.env.IPL_SIM_MONGODB_URI = 'mongodb://127.0.0.1:27017/krikbuzz_live_sim';
+    await assert.rejects(() => ensureSimDbConnected(), /Refusing to use localhost IPL_SIM_MONGODB_URI/i);
+  } finally {
+    if (origDesc) Object.defineProperty(mongoose, 'connection', origDesc);
+    else delete mongoose.connection;
+  }
+});
+
+test('waitForMongooseReady resolves immediately when connected, waits when connecting, and throws when disconnected', async () => {
+  const ready = await waitForMongooseReady(2000);
+  assert.equal(ready.readyState, 1);
+
+  const origDesc = Object.getOwnPropertyDescriptor(mongoose, 'connection');
+  const fakeConn = new EventEmitter();
+  fakeConn.readyState = 2;
+  fakeConn.host = 'fake-sim-db.local';
+  fakeConn.name = 'krikbuzz_live_sim_test';
+
+  Object.defineProperty(mongoose, 'connection', {
+    configurable: true,
+    get: () => fakeConn,
+  });
+
+  try {
+    const p = waitForMongooseReady(2000);
     setTimeout(() => {
       fakeConn.readyState = 1;
       fakeConn.emit('connected');
     }, 30);
-    const resolved = await waitPromise;
-    assert.equal(resolved, fakeConn);
+    assert.equal(await p, fakeConn);
 
-    // Production getSimModels() allows shared Atlas krikbuzz_live when connected
-    process.env.NODE_ENV = 'production';
-    const prodModels = getSimModels();
-    assert.ok(prodModels);
-    assert.equal(prodModels.dedicated, false);
-    assert.equal(prodModels.target.isAtlas, true);
-    assert.equal(prodModels.target.isOriginalDb, true);
-    assert.equal(prodModels.target.safe, true);
-
-    // Disconnected state throws cleanly without dialing localhost
     fakeConn.readyState = 0;
     await assert.rejects(() => waitForMongooseReady(500), /not ready/i);
   } finally {
-    if (origDesc) {
-      Object.defineProperty(mongoose, 'connection', origDesc);
-    } else {
-      delete mongoose.connection;
-    }
+    if (origDesc) Object.defineProperty(mongoose, 'connection', origDesc);
+    else delete mongoose.connection;
   }
 });
 
@@ -126,83 +162,98 @@ test('SyncLockManager renew and release enforce token ownership and single activ
   const lm = new SyncLockManager(() => null);
   const first = await lm.acquire('krikbuzz:lock:test-sim', 5000);
   assert.equal(first.acquired, true);
-
-  const second = await lm.acquire('krikbuzz:lock:test-sim', 5000);
-  assert.equal(second.acquired, false);
-
+  assert.equal((await lm.acquire('krikbuzz:lock:test-sim', 5000)).acquired, false);
   assert.equal(await lm.renew('krikbuzz:lock:test-sim', 'wrong-token', 5000, 'in-memory'), false);
   assert.equal(await lm.renew('krikbuzz:lock:test-sim', first.token, 5000, 'in-memory'), true);
-
   await lm.release('krikbuzz:lock:test-sim', 'wrong-token', 'in-memory');
   assert.equal((await lm.acquire('krikbuzz:lock:test-sim', 5000)).acquired, false);
-
   await lm.release('krikbuzz:lock:test-sim', first.token, 'in-memory');
   assert.equal((await lm.acquire('krikbuzz:lock:test-sim', 5000)).acquired, true);
 });
 
-test('all 3 schedulers start independently in production mode using shared connection and prevent duplicate runners/matches', async () => {
-  process.env.NODE_ENV = 'production';
-  process.env.IPL_SIM_MONGODB_URI = 'mongodb://127.0.0.1:27017/krikbuzz_live_sim';
-  delete process.env.IPL_SIM_ALLOW_PROD;
+test('audit fixes: /api/health/details reports db status, Test scorecard supports 4 innings, and AI/summary route isolated sim DB', async () => {
+  // 1. /api/health exact contract & /api/health/details db status
+  const health = await request(app).get('/api/health');
+  assert.equal(health.status, 200);
+  assert.deepEqual(health.body, { status: 'ok' });
 
-  // Start all 3 independently and confirm zero ECONNREFUSED and no BLOCKED_IN_PROD
-  const [rIpl, rCwc, rTest] = await Promise.all([
-    iplTournamentService.startTournament({ ballIntervalMs: 5000 }),
-    cwc2027Service.startTournament({ ballIntervalMs: 5000 }),
-    testMatchService.startTournament({ ballIntervalMs: 5000 }),
+  const details = await request(app).get('/api/health/details');
+  assert.equal(details.status, 200);
+  assert.equal(details.body.db.connected, true);
+  assert.equal(details.body.db.readyState, 1);
+  assert.equal(details.body.db.name, 'krikbuzz_live_prod_sim_test');
+
+  // 2. Test match scorecard endpoint uses 4-innings computeTestMatchScorecard
+  await Match.create({
+    matchId: 'test-sc-check',
+    title: 'India vs Australia (1st Test)',
+    format: 'TEST',
+    status: 'LIVE',
+    currentInnings: 3,
+    teams: { teamA: 'India', teamB: 'Australia', batting: 'India', bowling: 'Australia' },
+    isDemo: true,
+    sourceType: 'SIMULATED',
+    metadata: { maxOvers: 999, oversPerDay: 90, maxDays: 5 },
+  });
+  await Ball.create([
+    { matchId: 'test-sc-check', cycle: 1, seq: 1, innings: 1, over: 1, ball: 1, displayOver: '0.1', batsman: 'Batter A', bowler: 'Bowler B', runs: 4, totalBallRuns: 4, wickets: 0, isLegal: true, commentary: 'four' },
+    { matchId: 'test-sc-check', cycle: 1, seq: 2, innings: 2, over: 1, ball: 1, displayOver: '0.1', batsman: 'Batter C', bowler: 'Bowler D', runs: 2, totalBallRuns: 2, wickets: 0, isLegal: true, commentary: 'two' },
+    { matchId: 'test-sc-check', cycle: 1, seq: 3, innings: 3, over: 1, ball: 1, displayOver: '0.1', batsman: 'Batter A', bowler: 'Bowler B', runs: 1, totalBallRuns: 1, wickets: 0, isLegal: true, commentary: 'one' },
   ]);
-  assert.equal(rIpl.status, 'RUNNING');
-  assert.equal(rCwc.status, 'RUNNING');
-  assert.equal(rTest.status, 'RUNNING');
+  const scRes = await request(app).get('/api/matches/test-sc-check/scorecard');
+  assert.equal(scRes.status, 200);
+  assert.equal(scRes.body.innings.length, 3, 'TEST scorecard must expose all innings including 3rd innings');
 
-  // Duplicate starts on same instance return ALREADY_RUNNING
-  assert.equal((await iplTournamentService.startTournament({ ballIntervalMs: 5000 })).status, 'ALREADY_RUNNING');
-  assert.equal((await cwc2027Service.startTournament({ ballIntervalMs: 5000 })).status, 'ALREADY_RUNNING');
-  assert.equal((await testMatchService.startTournament({ ballIntervalMs: 5000 })).status, 'ALREADY_RUNNING');
-
-  // Wait briefly for initial ticks to create Match docs & balls
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    const [iplM, cwcM, testM] = await Promise.all([
-      Match.findOne({ matchId: 'ipl2027-sim-m01' }).lean(),
-      Match.findOne({ matchId: 'cwc2027-sim-t01' }).lean(),
-      Match.findOne({ matchId: 'test2027-sim-m01' }).lean(),
-    ]);
-    if (iplM && cwcM && testM) break;
-    await new Promise((r) => setTimeout(r, 80));
+  // 3. Dedicated isolated sim DB: Ask AI and Innings Summary resolve isolated match & balls
+  const sim = await connectIplSimDb(DEDICATED_SIM_URI);
+  await sim.Match.db.dropDatabase();
+  const simMatch = await sim.Match.create({
+    matchId: 'ipl2027-sim-m99',
+    cycle: 1,
+    title: 'CSK vs MI',
+    format: 'T20',
+    status: 'INNINGS_BREAK',
+    currentInnings: 1,
+    teams: { teamA: 'CSK', teamB: 'MI', batting: 'CSK', bowling: 'MI' },
+    isDemo: true,
+    sourceType: 'SIMULATED',
+    metadata: { maxOvers: 1 },
+  });
+  // Complete 1-over innings (6 legal balls)
+  const simBalls = [];
+  for (let b = 1; b <= 6; b += 1) {
+    simBalls.push({
+      matchId: 'ipl2027-sim-m99',
+      cycle: 1,
+      seq: b,
+      innings: 1,
+      over: 1,
+      ball: b,
+      displayOver: `0.${b}`,
+      batsman: 'Ruturaj Gaikwad',
+      bowler: 'Jasprit Bumrah',
+      runs: b === 6 ? 4 : 1,
+      totalBallRuns: b === 6 ? 4 : 1,
+      wickets: 0,
+      isLegal: true,
+      commentary: `ball ${b}`,
+    });
   }
+  await sim.Ball.create(simBalls);
 
-  // Another instance trying to start with the SAME lockManager is SKIPPED
-  const standbyIpl = new iplTournamentService.IplTournamentService();
-  standbyIpl.lockManager = iplTournamentService.lockManager;
-  const standbyRes = await standbyIpl.startTournament({ ballIntervalMs: 5000 });
-  assert.equal(standbyRes.status, 'SKIPPED');
+  const askRes = await answerMatchQuestion('ipl2027-sim-m99', 'Who is the top scorer?');
+  assert.match(askRes.answer, /Ruturaj Gaikwad/i);
+  assert.match(askRes.answer, /9/);
 
-  // Verify createLiveMatchRecord preserves existing Match & Ball documents (never wipes/overwrites)
-  const existingBallCount = await Ball.countDocuments({ matchId: 'ipl2027-sim-m01' });
-  const existingDoc = await Match.findOne({ matchId: 'ipl2027-sim-m01' }).lean();
-  const reused = await iplTournamentService.createLiveMatchRecord(
-    {
-      matchId: 'ipl2027-sim-m01',
-      matchNumber: 1,
-      stage: 'League',
-      teamA: { teamId: 'ipl-csk', name: 'Chennai Super Kings', shortName: 'CSK' },
-      teamB: { teamId: 'ipl-mi', name: 'Mumbai Indians', shortName: 'MI' },
-      venue: 'Test',
-      city: 'Test',
-    },
-    20
-  );
-  assert.equal(reused._id.toString(), existingDoc._id.toString());
-  assert.equal(await Ball.countDocuments({ matchId: 'ipl2027-sim-m01' }), existingBallCount);
+  const summary = await generateAndStoreInningsSummary(simMatch.toObject(), 1, { apiKeyOverride: '' });
+  assert.ok(summary);
+  assert.equal(summary.highlights.length, 3);
 
-  // Releasing lock via stopAndReleaseLock allows standby instance to acquire cleanly
-  await Promise.all([
-    iplTournamentService.stopAndReleaseLock(),
-    cwc2027Service.stopAndReleaseLock(),
-    testMatchService.stopAndReleaseLock(),
-  ]);
-  const failoverRes = await standbyIpl.startTournament({ ballIntervalMs: 5000 });
-  assert.equal(failoverRes.status, 'RUNNING');
-  await standbyIpl.stopAndReleaseLock();
+  // Confirm stored ONLY in isolated sim DB, zero leakage into primary DB
+  const savedPrimary = await Match.findOne({ matchId: 'ipl2027-sim-m99' }).lean();
+  const savedSim = await sim.Match.findOne({ matchId: 'ipl2027-sim-m99' }).lean();
+  assert.equal(savedPrimary, null);
+  assert.equal(savedSim.inningsSummaries.length, 1);
+
+  await sim.Match.db.dropDatabase();
 });

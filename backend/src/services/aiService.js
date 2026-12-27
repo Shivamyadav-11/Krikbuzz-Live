@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const env = require('../config/env');
 const Match = require('../models/Match');
 const Ball = require('../models/Ball');
+const { getModelsForMatchId } = require('./iplSimDb');
 const { computeMatchScorecard } = require('./scoringEngine');
 const { validateCommentaryLine } = require('./commentaryValidator');
 const {
@@ -1394,7 +1395,8 @@ async function answerMatchQuestion(matchId, question, options = {}) {
   }
   const cleanQuestion = question.trim().slice(0, MAX_QUESTION_LENGTH);
 
-  const match = await Match.findOne({ matchId }).lean();
+  const { Match: TargetMatch, Ball: TargetBall } = getModelsForMatchId(matchId);
+  const match = await TargetMatch.findOne({ matchId }).lean();
   if (!match) {
     return {
       answer: `Match "${matchId}" was not found, so match data is unavailable.`,
@@ -1403,7 +1405,9 @@ async function answerMatchQuestion(matchId, question, options = {}) {
   }
 
   const currentCycle = match.cycle || match.metadata?.cycle || 1;
-  const balls = await Ball.find(Ball.buildCycleFilter(matchId, currentCycle))
+  const balls = await TargetBall.find(
+    (TargetBall.buildCycleFilter || Ball.buildCycleFilter)(matchId, currentCycle)
+  )
     .sort({ seq: 1 })
     .lean();
   const context = buildStructuredMatchContext(match, balls);
@@ -1679,7 +1683,10 @@ async function generateAndStoreInningsSummary(match, inningsNumber, options = {}
     (s) => Number(s.cycle || 1) === currentCycle && Number(s.innings) === Number(inningsNumber)
   );
 
-  const balls = await Ball.find(Ball.buildCycleFilter(match.matchId, currentCycle))
+  const { Match: TargetMatch, Ball: TargetBall } = getModelsForMatchId(match.matchId);
+  const balls = await TargetBall.find(
+    (TargetBall.buildCycleFilter || Ball.buildCycleFilter)(match.matchId, currentCycle)
+  )
     .sort({ seq: 1 })
     .lean();
   const scorecard = computeMatchScorecard(match, balls);
@@ -1784,13 +1791,13 @@ async function generateAndStoreInningsSummary(match, inningsNumber, options = {}
         }
       : { cycle: currentCycle, innings: inningsNumber };
 
-  await Match.updateOne(
+  await TargetMatch.updateOne(
     { matchId: match.matchId },
     {
       $pull: { inningsSummaries: pullFilter },
     }
   );
-  await Match.updateOne(
+  await TargetMatch.updateOne(
     { matchId: match.matchId },
     {
       $push: { inningsSummaries: record },

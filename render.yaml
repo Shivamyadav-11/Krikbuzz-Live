@@ -49,6 +49,14 @@ services:
       - key: FIXTURE_DISPLAY_TIMEZONE
         value: Asia/Kolkata
       - key: SIMULATOR_ENABLED
-        value: "true"
+        value: "false"
       - key: SIMULATOR_INTERVAL_MS
         value: 3000
+      # Phase 1 strict isolation: keep tournament simulations disabled on Atlas krikbuzz_live.
+      # Leave IPL_SIM_MONGODB_URI unset until a separate production simulation database is provisioned.
+      - key: IPL_SIM_AUTO_START
+        value: "false"
+      - key: IPL_SIM_ALLOW_PROD
+        value: "false"
+      - key: ALLOW_ATLAS_IPL_SIM
+        value: "false"

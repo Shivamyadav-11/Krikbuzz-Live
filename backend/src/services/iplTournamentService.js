@@ -1069,14 +1069,15 @@ class IplTournamentService {
     this.starting = true;
     let acquiredLock = null;
     try {
-      await this.ensureSimDbConnected();
-      this.assertSafeDatabaseTarget();
-      if (process.env.NODE_ENV === 'production' && process.env.IPL_SIM_ALLOW_PROD === 'false') {
+      if (process.env.NODE_ENV === 'production' && process.env.IPL_SIM_ALLOW_PROD !== 'true') {
         return {
           status: 'BLOCKED_IN_PROD',
-          message: 'IPL simulation is disabled in production (IPL_SIM_ALLOW_PROD=false).',
+          message:
+            'IPL simulation is blocked in production unless IPL_SIM_ALLOW_PROD=true with a separate isolated simulation database.',
         };
       }
+      await this.ensureSimDbConnected();
+      this.assertSafeDatabaseTarget();
       if (this.timer) {
         return { status: 'ALREADY_RUNNING', message: 'Tournament simulation is already running.' };
       }

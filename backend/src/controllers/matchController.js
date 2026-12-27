@@ -3,6 +3,7 @@ const Ball = require('../models/Ball');
 const { getModelsForMatchId, getSimModels, isDedicatedSimDbActive } = require('../services/iplSimDb');
 const { AppError } = require('../middleware/errorHandler');
 const { computeMatchScorecard } = require('../services/scoringEngine');
+const { computeTestMatchScorecard } = require('../services/testMatchEngine');
 const {
   calculateWinProbability,
   saveWinProbabilitySnapshot,
@@ -149,7 +150,10 @@ async function getScorecard(req, res, next) {
     const balls = await TargetBall.find((TargetBall.buildCycleFilter || Ball.buildCycleFilter)(matchId, currentCycle))
       .sort({ seq: 1 })
       .lean();
-    const scorecard = computeMatchScorecard(match, balls);
+    const scorecard =
+      String(match.format || '').toUpperCase() === 'TEST'
+        ? computeTestMatchScorecard(match, balls)
+        : computeMatchScorecard(match, balls);
     scorecard.match = sanitizeMatch(scorecard.match);
     return res.status(200).json(scorecard);
   } catch (err) {

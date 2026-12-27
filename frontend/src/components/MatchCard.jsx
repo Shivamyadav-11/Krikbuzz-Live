@@ -27,11 +27,14 @@ export default function MatchCard({ match, onSelect, compact = false }) {
               <Radio className="h-2.5 w-2.5" aria-hidden="true" />
               {match.status}
             </span>
-            {isDemo && (
-              <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                {match.disclaimer || 'Simulated - not a real match'}
-              </span>
-            )}
+            {isDemo &&
+              !/simulated\s*[–—-]\s*not\s+official\s+ipl\s+result/i.test(
+                match.disclaimer || 'Simulated - not a real match'
+              ) && (
+                <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                  {match.disclaimer || 'Simulated - not a real match'}
+                </span>
+              )}
           </div>
           <span className="text-[11px] font-semibold text-slate-300">{match.format || 'T20'}</span>
         </div>

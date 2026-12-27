@@ -14,8 +14,6 @@ import {
 import { iplSimAPI, WS_BASE } from '../api/client';
 import { MatchCardSkeleton } from './SkeletonLoader';
 
-const SIM_BADGE = 'SIMULATED – NOT OFFICIAL IPL RESULT';
-
 function TeamBadge({ team, size = 'md' }) {
   const cls =
     size === 'lg'
@@ -69,9 +67,6 @@ const LiveIplMatchCentre = memo(function LiveIplMatchCentre({ detail }) {
           <span className="text-xs font-bold uppercase tracking-wider text-white">
             {detail.matchNumber ? `Match ${detail.matchNumber}` : 'IPL 2027'}
             {detail.stage && detail.stage !== 'League' ? ` • ${detail.stage}` : ''}
-          </span>
-          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-300">
-            {SIM_BADGE}
           </span>
         </div>
         <div className="text-[11px] text-slate-300">{detail.venue}</div>
@@ -257,9 +252,6 @@ const CompletedMatchCard = memo(function CompletedMatchCard({ match }) {
           <span className="truncate text-[11px] font-bold uppercase tracking-wider text-emerald-300">
             {match.matchNumber ? `Match ${match.matchNumber}` : 'IPL 2027'}
             {match.stage && match.stage !== 'League' ? ` • ${match.stage}` : ''}
-          </span>
-          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-300">
-            {SIM_BADGE}
           </span>
         </div>
         <span className="shrink-0 rounded-full bg-slate-600/25 px-2.5 py-0.5 text-[10px] font-bold uppercase text-slate-200">
@@ -623,14 +615,9 @@ export default function IplLiveAndTable({
   return (
     <div className="space-y-4">
       <div className="card flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-black uppercase text-amber-300">
-            {SIM_BADGE}
-          </span>
-          <span className="text-slate-300">
-            Continuous sequential IPL live matches powered by verified post-auction franchise squads.
-          </span>
-        </div>
+        <span className="text-slate-300">
+          Continuous sequential IPL live matches powered by verified post-auction franchise squads.
+        </span>
         <button type="button" onClick={handleRetry} className="btn-secondary !min-h-[34px] !px-2.5 !py-1 !text-[11px]">
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           Refresh
@@ -770,9 +757,7 @@ export default function IplLiveAndTable({
                   <Trophy className="h-4 w-4 text-live-glow" aria-hidden="true" />
                   IPL Points Table
                 </h2>
-                <p className="text-[10px] text-slate-400">
-                  {SIM_BADGE} • Top 4 Qualify
-                </p>
+                <p className="text-[10px] text-slate-400">Top 4 Qualify</p>
               </div>
               <span className="text-[11px] font-semibold text-live-glow">
                 {tableData?.completedLeagueMatches || 0} Played

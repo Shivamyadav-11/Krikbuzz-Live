@@ -83,11 +83,19 @@ function ScoreboardBanner({
           <span className="rounded-full border border-navy-600 bg-navy-950/60 px-2.5 py-0.5 text-xs font-medium text-slate-300">
             {match.format || 'T20'} • Innings {currentInn}
           </span>
-          {match.isDemo !== false && match.sourceType !== 'REAL' && (
-            <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
-              {match.disclaimer || match.metadata?.disclaimer || 'Simulated - not a real match'}
-            </span>
-          )}
+          {(() => {
+            if (match.isDemo === false || match.sourceType === 'REAL') return null;
+            const disclaimerText =
+              match.disclaimer || match.metadata?.disclaimer || 'Simulated - not a real match';
+            if (/simulated\s*[–—-]\s*not\s+official\s+ipl\s+result/i.test(disclaimerText)) {
+              return null;
+            }
+            return (
+              <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
+                {disclaimerText}
+              </span>
+            );
+          })()}
           {match.venue && (
             <span className="hidden items-center gap-1 text-xs text-slate-400 sm:inline-flex">
               <MapPin className="h-3.5 w-3.5" />

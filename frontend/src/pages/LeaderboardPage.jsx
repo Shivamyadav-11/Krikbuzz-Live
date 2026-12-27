@@ -320,7 +320,6 @@ export default function LeaderboardPage() {
         <TournamentPointsTable
           title="IPL 2027 Standings"
           subtitle={iplSubtitle}
-          badge={iplMeta?.label || 'SIMULATED – NOT OFFICIAL IPL RESULT'}
           accentClass="border-amber-400/25"
           headerAccent="text-amber-300"
           rows={iplRows}

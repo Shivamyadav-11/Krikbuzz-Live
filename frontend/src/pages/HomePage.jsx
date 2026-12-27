@@ -16,7 +16,6 @@ import EmptyState from '../components/EmptyState';
 import { MatchCardSkeleton } from '../components/SkeletonLoader';
 import KrikbuzzLogo from '../components/KrikbuzzLogo';
 
-const IPL_SIM_BADGE = 'SIMULATED – NOT OFFICIAL IPL RESULT';
 const CWC_SIM_BADGE = "SIMULATED – MEN'S T20 WORLD CUP (NOT OFFICIAL ICC RESULT)";
 
 function TeamBadge({ team, isFlag = false }) {
@@ -647,15 +646,10 @@ export default function HomePage() {
             aria-label="IPL 2027 Live Card"
             className="card flex h-full min-w-0 flex-col gap-4 overflow-hidden p-4 sm:p-5"
           >
-            <div className="flex flex-wrap items-start justify-between gap-2 border-b border-navy-800 pb-3">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Trophy className="h-5 w-5 shrink-0 text-amber-300" aria-hidden="true" />
-                  <h2 className="truncate text-lg font-black text-white">IPL 2027</h2>
-                </div>
-                <span className="mt-1 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-300">
-                  {IPL_SIM_BADGE}
-                </span>
+            <div className="flex items-center justify-between gap-2 border-b border-navy-800 pb-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <Trophy className="h-5 w-5 shrink-0 text-amber-300" aria-hidden="true" />
+                <h2 className="truncate text-lg font-black text-white">IPL 2027</h2>
               </div>
               <Link
                 to="/cricket/ipl"

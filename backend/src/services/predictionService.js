@@ -1,8 +1,10 @@
 const Prediction = require('../models/Prediction');
 const Ball = require('../models/Ball');
 const Match = require('../models/Match');
+const User = require('../models/User');
 const { AppError } = require('../middleware/errorHandler');
 const { getTotalBallRuns } = require('./scoringEngine');
+const { getModelsForMatchId, isDedicatedSimDbActive, getSimModels } = require('./iplSimDb');
 
 const VALID_BUCKETS = ['0-5', '6-10', '11+'];
 
@@ -48,8 +50,10 @@ async function getOpenPredictionWindow(match) {
   }
 
   // Also check persisted balls in case of legacy docs before lockedOver existed
-  const latestBall = await Ball.findOne({
-    ...Ball.buildCycleFilter(match.matchId, currentCycle),
+  const { Ball: TargetBall } = getModelsForMatchId(match.matchId);
+  const buildFilter = TargetBall.buildCycleFilter || Ball.buildCycleFilter;
+  const latestBall = await TargetBall.findOne({
+    ...buildFilter(match.matchId, currentCycle),
     innings: currentInnings,
   })
     .sort({ over: -1 })
@@ -86,7 +90,8 @@ async function submitPrediction({ userId, matchId, innings, over, bucket }) {
     throw new AppError(400, 'over must be a positive integer (1-indexed)');
   }
 
-  const match = await Match.findOne({ matchId }).lean();
+  const { Match: TargetMatch, Prediction: TargetPrediction } = getModelsForMatchId(matchId);
+  const match = await TargetMatch.findOne({ matchId }).lean();
   if (!match) {
     throw new AppError(404, `Match "${matchId}" not found`);
   }
@@ -126,7 +131,7 @@ async function submitPrediction({ userId, matchId, innings, over, bucket }) {
     );
   }
 
-  const duplicate = await Prediction.findOne({
+  const duplicate = await TargetPrediction.findOne({
     userId,
     matchId,
     cycle: openWindow.cycle,
@@ -141,7 +146,7 @@ async function submitPrediction({ userId, matchId, innings, over, bucket }) {
   }
 
   try {
-    const prediction = await Prediction.create({
+    const prediction = await TargetPrediction.create({
       userId,
       matchId,
       cycle: openWindow.cycle,
@@ -164,9 +169,12 @@ async function submitPrediction({ userId, matchId, innings, over, bucket }) {
 }
 
 async function scoreOverPredictions(matchId, innings, over, cycleOverride = null) {
+  const { Match: TargetMatch, Ball: TargetBall, Prediction: TargetPrediction } =
+    getModelsForMatchId(matchId);
+  const buildFilter = TargetBall.buildCycleFilter || Ball.buildCycleFilter;
   let targetCycle = cycleOverride;
   if (targetCycle == null) {
-    const match = await Match.findOne({ matchId }).select({ cycle: 1, metadata: 1 }).lean();
+    const match = await TargetMatch.findOne({ matchId }).select({ cycle: 1, metadata: 1 }).lean();
     targetCycle = match?.cycle || match?.metadata?.cycle || 1;
   }
 
@@ -175,13 +183,13 @@ async function scoreOverPredictions(matchId, innings, over, cycleOverride = null
       ? { matchId, innings, over, status: 'PENDING', $or: [{ cycle: 1 }, { cycle: { $exists: false } }] }
       : { matchId, cycle: targetCycle, innings, over, status: 'PENDING' };
 
-  const pending = await Prediction.find(pendingFilter).lean();
+  const pending = await TargetPrediction.find(pendingFilter).lean();
   if (pending.length === 0) {
     return { scoredCount: 0, actualRuns: null, leaderboard: null };
   }
 
-  const overBalls = await Ball.find({
-    ...Ball.buildCycleFilter(matchId, targetCycle),
+  const overBalls = await TargetBall.find({
+    ...buildFilter(matchId, targetCycle),
     innings,
     over,
   }).lean();
@@ -192,7 +200,7 @@ async function scoreOverPredictions(matchId, innings, over, cycleOverride = null
   for (const pred of pending) {
     const points = calculatePredictionPoints(pred.bucket, actualRuns);
     // Conditional update guarantees scoring happens strictly once even under concurrency
-    const res = await Prediction.updateOne(
+    const res = await TargetPrediction.updateOne(
       { _id: pred._id, status: 'PENDING' },
       {
         $set: {
@@ -213,8 +221,9 @@ async function scoreOverPredictions(matchId, innings, over, cycleOverride = null
 /**
  * Rescore any missed PENDING predictions on server startup (e.g. crash before over scoring ran).
  */
-async function rescorePendingPredictions() {
-  const groups = await Prediction.aggregate([
+async function rescorePendingForModels({ Prediction: PredModel, Ball: BallModel, Match: MatchModel }) {
+  const buildFilter = BallModel.buildCycleFilter || Ball.buildCycleFilter;
+  const groups = await PredModel.aggregate([
     { $match: { status: 'PENDING' } },
     {
       $group: {
@@ -231,20 +240,20 @@ async function rescorePendingPredictions() {
   let totalScored = 0;
   for (const g of groups) {
     const { matchId, cycle, innings, over } = g._id;
-    const cycleFilter = Ball.buildCycleFilter(matchId, cycle);
+    const cycleFilter = buildFilter(matchId, cycle);
 
     // Check if the over completed (6 legal balls) OR a later over/innings/cycle started
-    const legalBallsInOver = await Ball.countDocuments({
+    const legalBallsInOver = await BallModel.countDocuments({
       ...cycleFilter,
       innings,
       over,
       isLegal: true,
     });
-    const laterBallExists = await Ball.exists({
+    const laterBallExists = await BallModel.exists({
       ...cycleFilter,
       $or: [{ innings: { $gt: innings } }, { innings, over: { $gt: over } }],
     });
-    const match = await Match.findOne({ matchId }).select({ cycle: 1, status: 1 }).lean();
+    const match = await MatchModel.findOne({ matchId }).select({ cycle: 1, status: 1 }).lean();
     const cycleEnded = match && ((match.cycle || 1) > cycle || match.status === 'COMPLETED');
 
     if (legalBallsInOver >= 6 || laterBallExists || cycleEnded) {
@@ -252,7 +261,17 @@ async function rescorePendingPredictions() {
       totalScored += res.scoredCount;
     }
   }
+  return totalScored;
+}
 
+async function rescorePendingPredictions() {
+  let totalScored = await rescorePendingForModels({ Prediction, Ball, Match });
+  if (isDedicatedSimDbActive()) {
+    const sim = getSimModels();
+    if (sim?.Prediction) {
+      totalScored += await rescorePendingForModels(sim);
+    }
+  }
   if (totalScored > 0) {
     console.log(`[PREDICTIONS] Rescored ${totalScored} missed PENDING prediction(s) on startup`);
   }
@@ -260,13 +279,15 @@ async function rescorePendingPredictions() {
 }
 
 async function getUserPredictions(userId, matchId) {
-  return Prediction.find({ userId, matchId })
+  const { Prediction: TargetPrediction } = getModelsForMatchId(matchId);
+  return TargetPrediction.find({ userId, matchId })
     .sort({ cycle: -1, innings: -1, over: -1 })
     .lean();
 }
 
 async function getLeaderboard(matchId) {
-  const rows = await Prediction.aggregate([
+  const { Prediction: TargetPrediction, dedicated } = getModelsForMatchId(matchId);
+  const rows = await TargetPrediction.aggregate([
     { $match: { matchId } },
     {
       $group: {
@@ -282,44 +303,171 @@ async function getLeaderboard(matchId) {
       },
     },
     {
-      $lookup: {
-        from: 'users',
-        localField: '_id',
-        foreignField: '_id',
-        as: 'user',
-      },
-    },
-    {
-      $unwind: {
-        path: '$user',
-        preserveNullAndEmptyArrays: true,
-      },
-    },
-    {
       $project: {
         _id: 0,
         userId: { $toString: '$_id' },
-        name: { $ifNull: ['$user.name', 'Fan'] },
+        userObjectId: '$_id',
         totalPoints: 1,
         correctPredictions: 1,
         scoredPredictions: 1,
         totalPredictions: 1,
       },
     },
-    {
-      $sort: {
-        totalPoints: -1,
-        correctPredictions: -1,
-        totalPredictions: 1,
-        name: 1,
-      },
-    },
   ]);
 
-  return rows.map((row, idx) => ({
+  // Resolve user display names from the primary auth User collection (never duplicates users in sim DB)
+  const userIds = rows.map((r) => r.userObjectId).filter(Boolean);
+  const nameById = new Map();
+  if (userIds.length > 0 && (dedicated || rows.length > 0)) {
+    const users = await User.find({ _id: { $in: userIds } }).select({ name: 1 }).lean();
+    for (const u of users) {
+      nameById.set(u._id.toString(), u.name);
+    }
+  }
+
+  const enriched = rows
+    .map(({ userObjectId: _oid, ...rest }) => ({
+      ...rest,
+      name: nameById.get(rest.userId) || 'Fan',
+    }))
+    .sort((a, b) => {
+      if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
+      if (b.correctPredictions !== a.correctPredictions) {
+        return b.correctPredictions - a.correctPredictions;
+      }
+      if (a.totalPredictions !== b.totalPredictions) {
+        return a.totalPredictions - b.totalPredictions;
+      }
+      return a.name.localeCompare(b.name);
+    });
+
+  return enriched.map((row, idx) => ({
     rank: idx + 1,
     ...row,
   }));
+}
+
+async function aggregateCompletedPredictionsForModels({ Prediction: PredModel, Match: MatchModel }) {
+  const completedMatches = await MatchModel.find({ status: 'COMPLETED' })
+    .select({ matchId: 1 })
+    .lean();
+  const completedIds = completedMatches.map((m) => m.matchId).filter(Boolean);
+  if (completedIds.length === 0) return [];
+
+  return PredModel.aggregate([
+    {
+      $match: {
+        status: 'SCORED',
+        matchId: { $in: completedIds },
+      },
+    },
+    // Safety dedupe: guarantee each (user, match, cycle, innings, over) counts at most once
+    {
+      $group: {
+        _id: {
+          userId: '$userId',
+          matchId: '$matchId',
+          cycle: { $ifNull: ['$cycle', 1] },
+          innings: '$innings',
+          over: '$over',
+        },
+        points: { $first: '$points' },
+      },
+    },
+    {
+      $group: {
+        _id: '$_id.userId',
+        totalPoints: { $sum: '$points' },
+        totalPredictions: { $sum: 1 },
+        correctPredictions: {
+          $sum: { $cond: [{ $eq: ['$points', 10] }, 1, 0] },
+        },
+        matchIds: { $addToSet: '$_id.matchId' },
+      },
+    },
+  ]);
+}
+
+async function getOverallLeaderboard() {
+  const sources = [{ Prediction, Match }];
+  if (isDedicatedSimDbActive()) {
+    const sim = getSimModels();
+    if (sim?.Prediction && sim?.Match) {
+      sources.push({ Prediction: sim.Prediction, Match: sim.Match });
+    }
+  }
+
+  const byUser = new Map();
+  let totalCompletedMatches = 0;
+  for (const src of sources) {
+    const [rows, compCount] = await Promise.all([
+      aggregateCompletedPredictionsForModels(src),
+      src.Match.countDocuments({ status: 'COMPLETED' }),
+    ]);
+    totalCompletedMatches += compCount;
+    for (const r of rows) {
+      const uid = r._id ? r._id.toString() : null;
+      if (!uid) continue;
+      const existing = byUser.get(uid) || {
+        userId: uid,
+        userObjectId: r._id,
+        totalPoints: 0,
+        totalPredictions: 0,
+        correctPredictions: 0,
+        matchSet: new Set(),
+      };
+      existing.totalPoints += Number(r.totalPoints || 0);
+      existing.totalPredictions += Number(r.totalPredictions || 0);
+      existing.correctPredictions += Number(r.correctPredictions || 0);
+      if (Array.isArray(r.matchIds)) {
+        for (const mid of r.matchIds) existing.matchSet.add(mid);
+      }
+      byUser.set(uid, existing);
+    }
+  }
+
+  const merged = Array.from(byUser.values());
+  const userIds = merged.map((r) => r.userObjectId).filter(Boolean);
+  const nameById = new Map();
+  if (userIds.length > 0) {
+    const users = await User.find({ _id: { $in: userIds } }).select({ name: 1 }).lean();
+    for (const u of users) {
+      nameById.set(u._id.toString(), u.name);
+    }
+  }
+
+  const enriched = merged
+    .map((row) => {
+      const accuracy =
+        row.totalPredictions > 0
+          ? Number(((row.correctPredictions / row.totalPredictions) * 100).toFixed(1))
+          : 0;
+      return {
+        userId: row.userId,
+        name: nameById.get(row.userId) || 'Fan',
+        totalPoints: row.totalPoints,
+        totalPredictions: row.totalPredictions,
+        correctPredictions: row.correctPredictions,
+        accuracy,
+        matchesPlayed: row.matchSet.size,
+      };
+    })
+    .sort((a, b) => {
+      if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
+      if (b.accuracy !== a.accuracy) return b.accuracy - a.accuracy;
+      if (b.correctPredictions !== a.correctPredictions) {
+        return b.correctPredictions - a.correctPredictions;
+      }
+      if (a.totalPredictions !== b.totalPredictions) {
+        return a.totalPredictions - b.totalPredictions;
+      }
+      return a.name.localeCompare(b.name);
+    });
+
+  return {
+    leaderboard: enriched.map((row, idx) => ({ rank: idx + 1, ...row })),
+    completedMatchesCount: totalCompletedMatches,
+  };
 }
 
 module.exports = {
@@ -332,4 +480,5 @@ module.exports = {
   rescorePendingPredictions,
   getUserPredictions,
   getLeaderboard,
+  getOverallLeaderboard,
 };

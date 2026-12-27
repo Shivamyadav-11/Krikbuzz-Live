@@ -8,9 +8,12 @@ const matchRoutes = require('./routes/matchRoutes');
 const fixtureRoutes = require('./routes/fixtureRoutes');
 const cricketHubRoutes = require('./routes/cricketHubRoutes');
 const iplSimRoutes = require('./routes/iplSimRoutes');
+const cwcRoutes = require('./routes/cwcRoutes');
+const testSimRoutes = require('./routes/testSimRoutes');
 const { teamsRouter, playersRouter } = require('./routes/teamPlayerRoutes');
 const pushRoutes = require('./routes/pushRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const { getGlobalLeaderboard } = require('./controllers/predictionController');
 const { AppError, notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 function createApp() {
@@ -53,10 +56,13 @@ function createApp() {
 
   app.use('/api', healthRoutes);
   app.use('/api/auth', authRoutes);
+  app.get('/api/leaderboard', getGlobalLeaderboard);
   app.use('/api/matches', matchRoutes);
   app.use('/api/fixtures', fixtureRoutes);
   app.use('/api/cricket', cricketHubRoutes);
   app.use('/api/ipl-sim', iplSimRoutes);
+  app.use('/api/cwc-2027', cwcRoutes);
+  app.use('/api/test-sim', testSimRoutes);
   app.use('/api/teams', teamsRouter);
   app.use('/api/players', playersRouter);
   app.use('/api/push', pushRoutes);

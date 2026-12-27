@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 import { ChevronDown, ChevronUp, Clock, Shield, Sparkles, TrendingUp } from 'lucide-react';
 import { formatTimeWithSeconds } from '../utils/format';
+import { useTheme } from '../context/ThemeContext';
 
 function getInitials(name, shortCode) {
   if (shortCode && shortCode.length <= 4) return shortCode.toUpperCase();
@@ -40,7 +41,13 @@ function phaseBadgeStyle(phase) {
 }
 
 export default function WinProbabilityCard({ match, winProbability, history = [] }) {
+  const { isDark } = useTheme();
   const [showTrend, setShowTrend] = useState(true);
+  const gridColor = isDark ? '#1f3661' : '#cbd5e1';
+  const tickColor = isDark ? '#94a3b8' : '#475569';
+  const tooltipStyle = isDark
+    ? { backgroundColor: '#0a1428', border: '1px solid #1f3661', borderRadius: '12px', color: '#f8fafc', fontSize: '12px' }
+    : { backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '12px', color: '#0f172a', fontSize: '12px' };
 
   if (!winProbability) return null;
 
@@ -221,10 +228,10 @@ export default function WinProbabilityCard({ match, winProbability, history = []
                       <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1f3661" vertical={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                   <XAxis
                     dataKey="label"
-                    tick={{ fill: '#94a3b8', fontSize: 10 }}
+                    tick={{ fill: tickColor, fontSize: 10 }}
                     axisLine={false}
                     minTickGap={22}
                   />
@@ -232,18 +239,12 @@ export default function WinProbabilityCard({ match, winProbability, history = []
                     domain={[0, 100]}
                     ticks={[0, 25, 50, 75, 100]}
                     tickFormatter={(v) => `${v}%`}
-                    tick={{ fill: '#94a3b8', fontSize: 10 }}
+                    tick={{ fill: tickColor, fontSize: 10 }}
                     axisLine={false}
                   />
-                  <ReferenceLine y={50} stroke="#475569" strokeDasharray="4 4" />
+                  <ReferenceLine y={50} stroke={isDark ? '#475569' : '#94a3b8'} strokeDasharray="4 4" />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#0a1428',
-                      border: '1px solid #1f3661',
-                      borderRadius: '12px',
-                      color: '#f8fafc',
-                      fontSize: '12px',
-                    }}
+                    contentStyle={tooltipStyle}
                     formatter={(val, key) => [
                       `${val}%`,
                       key === 'teamA' ? teamAName : teamBName,

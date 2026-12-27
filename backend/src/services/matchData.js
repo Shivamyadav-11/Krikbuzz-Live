@@ -111,7 +111,7 @@ const SECONDARY_MATCH_CONFIG = {
 };
 
 function getLineups(match) {
-  const metaLineups = match?.metadata?.lineups;
+  const metaLineups = match?.metadata?.lineups || match?.metadata?.customLineups;
   if (metaLineups?.teamA?.batters?.length && metaLineups?.teamB?.batters?.length) {
     return metaLineups;
   }

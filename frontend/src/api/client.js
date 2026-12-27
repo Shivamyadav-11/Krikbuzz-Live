@@ -68,6 +68,7 @@ export const matchAPI = {
   submitPrediction: (id, payload) =>
     api.post(`/api/matches/${id}/predictions`, payload).then((r) => r.data),
   leaderboard: (id) => api.get(`/api/matches/${id}/leaderboard`).then((r) => r.data),
+  overallLeaderboard: () => api.get('/api/leaderboard').then((r) => r.data),
   chatHistory: (id) => api.get(`/api/matches/${id}/chat`).then((r) => r.data),
   sendChat: (id, text) => api.post(`/api/matches/${id}/chat`, { text }).then((r) => r.data),
   ask: (id, question) => api.post(`/api/matches/${id}/ask`, { question }).then((r) => r.data),
@@ -113,6 +114,19 @@ export const iplSimAPI = {
   devRunnerResume: () => api.post('/api/ipl-sim/dev-runner/resume').then((r) => r.data),
   devRunnerNextMatch: (payload = {}) => api.post('/api/ipl-sim/dev-runner/next-match', payload).then((r) => r.data),
   devRunnerStop: () => api.post('/api/ipl-sim/dev-runner/stop').then((r) => r.data),
+};
+
+export const cwcAPI = {
+  overview: () => api.get('/api/cwc-2027/overview').then((r) => r.data),
+  fixtures: (params = {}) => api.get('/api/cwc-2027/fixtures', { params }).then((r) => r.data),
+  standings: () => api.get('/api/cwc-2027/standings').then((r) => r.data),
+};
+
+export const testSimAPI = {
+  overview: () => api.get('/api/test-sim/overview').then((r) => r.data),
+  fixtures: (params = {}) => api.get('/api/test-sim/fixtures', { params }).then((r) => r.data),
+  series: () => api.get('/api/test-sim/series').then((r) => r.data),
+  match: (matchId) => api.get(`/api/test-sim/matches/${encodeURIComponent(matchId)}`).then((r) => r.data),
 };
 
 export const teamsAPI = {

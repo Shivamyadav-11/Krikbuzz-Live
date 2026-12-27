@@ -18,6 +18,9 @@ const {
 } = require('./sockets/wsServer');
 const simulator = require('./services/simulator');
 const iplTournamentService = require('./services/iplTournamentService');
+const cwc2027Service = require('./services/cwc2027Service');
+const testMatchService = require('./services/testMatchService');
+const { closeIplSimDb } = require('./services/iplSimDb');
 const fixtureSyncService = require('./services/fixtureSyncService');
 const { scoreOverPredictions, rescorePendingPredictions } = require('./services/predictionService');
 const { sendWicketNotification } = require('./services/pushService');
@@ -117,11 +120,19 @@ async function startServer() {
         iplTournamentService
           .startTournament({ ballIntervalMs: env.iplSimIntervalMs, allowFutureOverride: true })
           .catch((err) => console.warn('[IPL-SIM] Auto-start skipped:', err.message));
+        cwc2027Service
+          .startTournament({ ballIntervalMs: env.iplSimIntervalMs })
+          .catch((err) => console.warn('[CWC-2027] Auto-start skipped:', err.message));
+        testMatchService
+          .startTournament({ ballIntervalMs: env.iplSimIntervalMs })
+          .catch((err) => console.warn('[TEST-SIM] Auto-start skipped:', err.message));
       }
     },
     onLoseLeadership: () => {
       fixtureSyncService.stopScheduler();
       iplTournamentService.stopTimer();
+      cwc2027Service.stopTimer();
+      testMatchService.stopTimer();
       commentaryBatcher.stop();
       simulator.stopAll();
     },
@@ -155,11 +166,14 @@ async function startServer() {
     await leaderElector.stop();
     fixtureSyncService.stopScheduler();
     iplTournamentService.stopTimer();
+    cwc2027Service.stopTimer();
+    testMatchService.stopTimer();
     commentaryBatcher.stop();
     simulator.stopAll();
     await closeWebSocketServer();
     await closeRedis();
     await new Promise((resolve) => httpServer.close(() => resolve()));
+    await closeIplSimDb();
     await disconnectDB();
     process.exit(0);
   };

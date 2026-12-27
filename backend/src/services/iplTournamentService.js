@@ -1,7 +1,11 @@
 const os = require('os');
-const mongoose = require('mongoose');
-const Match = require('../models/Match');
-const Ball = require('../models/Ball');
+const env = require('../config/env');
+const {
+  connectIplSimDb,
+  getSimModels,
+  getSimDatabaseTargetInfo,
+  validateSimDbTarget,
+} = require('./iplSimDb');
 const { IPL_2027_FRANCHISES } = require('./providers/ipl2027Catalog');
 const {
   SIM_COMPETITION_ID,
@@ -24,13 +28,24 @@ const {
   broadcastTournamentEvent,
   broadcastBall,
   broadcastMatchStatus,
+  broadcastLeaderboard,
 } = require('../sockets/wsServer');
+const { scoreOverPredictions } = require('./predictionService');
 
 const STATE_DOC_ID = 'ipl-2027-sim-state';
 const DEFAULT_BALL_INTERVAL_MS = 3000;
 const MAX_LOGS = 80;
 
 const FRANCHISE_MAP = new Map(IPL_2027_FRANCHISES.map((f) => [f.teamId, f]));
+
+function sortFixturesByScheduleOrder(list = []) {
+  return [...list].sort((a, b) => {
+    const ta = a?.scheduledAt ? new Date(a.scheduledAt).getTime() : Number.MAX_SAFE_INTEGER;
+    const tb = b?.scheduledAt ? new Date(b.scheduledAt).getTime() : Number.MAX_SAFE_INTEGER;
+    if (ta !== tb) return ta - tb;
+    return Number(a?.matchNumber || 0) - Number(b?.matchNumber || 0);
+  });
+}
 
 /**
  * Automated IPL 2027 Simulated Tournament Engine.
@@ -54,26 +69,50 @@ class IplTournamentService {
   }
 
   getDatabaseTargetInfo() {
-    const host = mongoose.connection?.host || '';
-    const db = mongoose.connection?.name || '';
-    const isAtlas = /mongodb\.net/i.test(host);
-    return { host: host || null, db: db || null, isAtlas };
+    return getSimDatabaseTargetInfo();
   }
 
-  assertSafeDatabaseTarget(uriOverride = null) {
-    const uri = uriOverride || '';
-    const host = mongoose.connection?.host || '';
-    if (
-      process.env.ALLOW_ATLAS_IPL_SIM !== 'true' &&
-      (/mongodb\.net/i.test(host) || /mongodb\.net/i.test(uri) || /^mongodb\+srv:\/\//i.test(uri))
-    ) {
+  getDbModels() {
+    const models = getSimModels();
+    if (!models) {
+      const info = this.getDatabaseTargetInfo();
       const msg =
-        'Safety block: Refusing to run IPL simulation writes against MongoDB Atlas. Use an isolated local/test database or set ALLOW_ATLAS_IPL_SIM=true explicitly.';
+        info.isAtlas
+          ? 'Safety block: Refusing to run IPL simulation writes against MongoDB Atlas. Configure IPL_SIM_MONGODB_URI=mongodb://127.0.0.1:27017/krikbuzz_live_sim.'
+          : `Safety block: Refusing to run IPL simulation writes against "${info.db || 'unknown'}". Use an isolated database such as krikbuzz_live_sim.`;
       this.safetyBlocked = true;
       this.lastError = msg;
       throw new Error(msg);
     }
     this.safetyBlocked = false;
+    return models;
+  }
+
+  async ensureSimDbConnected() {
+    const existing = getSimModels();
+    if (existing) {
+      this.safetyBlocked = false;
+      return existing;
+    }
+    if (env.iplSimMongoUri) {
+      const connected = await connectIplSimDb(env.iplSimMongoUri);
+      this.safetyBlocked = false;
+      return connected;
+    }
+    return this.getDbModels();
+  }
+
+  assertSafeDatabaseTarget(uriOverride = null) {
+    if (uriOverride) {
+      const check = validateSimDbTarget({ uri: uriOverride });
+      if (!check.safe) {
+        this.safetyBlocked = true;
+        this.lastError = check.reason;
+        throw new Error(check.reason);
+      }
+      return;
+    }
+    this.getDbModels();
   }
 
   emit(eventType, payload = {}) {
@@ -90,7 +129,9 @@ class IplTournamentService {
   }
 
   async loadStateDoc() {
-    return Match.findOne({ matchId: STATE_DOC_ID }).lean();
+    const models = getSimModels();
+    if (!models) return null;
+    return models.Match.findOne({ matchId: STATE_DOC_ID }).lean();
   }
 
   async saveState(metaPatch = {}, status = undefined, logMessage = null) {
@@ -130,6 +171,7 @@ class IplTournamentService {
     };
     if (status) setDoc.status = status;
 
+    const { Match } = this.getDbModels();
     await Match.updateOne(
       { matchId: STATE_DOC_ID },
       { $set: setDoc },
@@ -244,6 +286,7 @@ class IplTournamentService {
     const lineupA = buildLineupFromVerifiedSquad(franchiseA);
     const lineupB = buildLineupFromVerifiedSquad(franchiseB);
 
+    const { Match, Ball } = this.getDbModels();
     await Match.deleteOne({ matchId: fx.matchId });
     await Ball.deleteMany({ matchId: fx.matchId });
 
@@ -285,6 +328,10 @@ class IplTournamentService {
         disclaimer: SIM_LABEL,
         teamAId: fx.teamA.teamId,
         teamBId: fx.teamB.teamId,
+        lineups: {
+          teamA: lineupA,
+          teamB: lineupB,
+        },
         customLineups: {
           teamA: lineupA,
           teamB: lineupB,
@@ -310,6 +357,7 @@ class IplTournamentService {
         currentInnings: 1,
         metadata: {
           maxOvers: 1,
+          lineups: { teamA: lineupA, teamB: lineupB },
           customLineups: { teamA: lineupA, teamB: lineupB },
         },
       };
@@ -532,6 +580,7 @@ class IplTournamentService {
     if (!loc) return null;
     const { listKey, idx, fx } = loc;
 
+    const { Match, Ball } = this.getDbModels();
     const matchDoc = await Match.findOne({ matchId }).lean();
     const balls = await Ball.find({ matchId }).sort({ seq: 1 }).lean();
     const scorecard = computeMatchScorecard(matchDoc, balls);
@@ -692,8 +741,8 @@ class IplTournamentService {
           f.status === 'SCHEDULED' && (allowFuture || !f.scheduledAt || new Date(f.scheduledAt).getTime() <= nowMs);
 
         let activeFx =
-          (meta.fixtures || []).find(isEligible) ||
-          (meta.playoffs || []).find(isEligible);
+          sortFixturesByScheduleOrder(meta.fixtures || []).find(isEligible) ||
+          sortFixturesByScheduleOrder(meta.playoffs || []).find(isEligible);
 
         if (!activeFx) {
           const allLeagueDone = (meta.fixtures || []).every((f) => f.status === 'COMPLETED' || f.status === 'ABANDONED');
@@ -715,6 +764,7 @@ class IplTournamentService {
         }
 
         // Atomic claim prevents two concurrent callers from starting duplicate matches
+        const { Match } = this.getDbModels();
         const claimed = await Match.findOneAndUpdate(
           {
             matchId: STATE_DOC_ID,
@@ -753,6 +803,7 @@ class IplTournamentService {
         broadcastMatchStatus({ matchId: activeFx.matchId, status: 'LIVE', simulatorActive: true });
       }
 
+      const { Match, Ball } = this.getDbModels();
       const matchId = meta.activeMatchId;
       const matchDoc = await Match.findOne({ matchId }).lean();
       if (!matchDoc) return null;
@@ -840,6 +891,13 @@ class IplTournamentService {
       }
       if (ballMeta.overCompleted) {
         this.emit('over_completed', { matchId, innings: savedBall.innings, over: ballMeta.completedOverNumber });
+        scoreOverPredictions(matchId, savedBall.innings, ballMeta.completedOverNumber)
+          .then(({ scoredCount, leaderboard }) => {
+            if (scoredCount > 0 && leaderboard) {
+              broadcastLeaderboard(matchId, leaderboard);
+            }
+          })
+          .catch(() => {});
       }
       if (ctx.innings === 1 && ballMeta.inningsEnded) {
         this.emit('innings_completed', { matchId, innings: 1, target: ballMeta.newTotalRuns + 1 });
@@ -874,6 +932,7 @@ class IplTournamentService {
     else nextPos[loc.idx] = started;
     meta = await this.saveState({ fixtures: nextFxs, playoffs: nextPos, activeMatchId: matchId, tournamentStatus: 'RUNNING' }, 'LIVE');
 
+    const { Match, Ball } = this.getDbModels();
     const matchDoc = await Match.findOne({ matchId }).lean();
     const balls = [];
     let ctx = deriveNextDeliveryContext(matchDoc, balls);
@@ -955,6 +1014,7 @@ class IplTournamentService {
   }
 
   async startTournament({ ballIntervalMs, maxOvers, allowFutureOverride, autoProgress, minIntervalMs = 200 } = {}) {
+    await this.ensureSimDbConnected();
     this.assertSafeDatabaseTarget();
     if (process.env.NODE_ENV === 'production' && process.env.IPL_SIM_ALLOW_PROD !== 'true') {
       return {
@@ -1065,6 +1125,7 @@ class IplTournamentService {
       this.lock = null;
     }
     // Strictly delete ONLY ipl-2027-sim-* records — NEVER touch real fixtures, users, or demo match!
+    const { Match, Ball } = this.getDbModels();
     await Ball.deleteMany({ matchId: /^ipl2027-sim-/ });
     await Match.deleteMany({ matchId: /^ipl2027-sim-/ });
     await Match.deleteOne({ matchId: STATE_DOC_ID });
@@ -1076,11 +1137,11 @@ class IplTournamentService {
 
   async getOverview() {
     const doc = await this.loadStateDoc();
+    const models = getSimModels();
     const dbTarget = this.getDatabaseTargetInfo();
-    const isSafetyBlocked =
-      process.env.ALLOW_ATLAS_IPL_SIM !== 'true' && (this.safetyBlocked || dbTarget.isAtlas);
+    const isSafetyBlocked = !models || !dbTarget.safe || this.safetyBlocked;
     const blockedReason = isSafetyBlocked
-      ? 'Safety block: Refusing to run IPL simulation writes against MongoDB Atlas. Use an isolated local database (mongodb://127.0.0.1:27017/krikbuzz_live_sim) to run continuous live IPL matches.'
+      ? `Safety block: Refusing to run IPL simulation writes against "${dbTarget.db || 'unknown'}"${dbTarget.isAtlas ? ' (MongoDB Atlas)' : ''}. Configure IPL_SIM_MONGODB_URI=mongodb://127.0.0.1:27017/krikbuzz_live_sim.`
       : null;
 
     if (!doc?.metadata?.fixtures?.length) {
@@ -1130,6 +1191,7 @@ class IplTournamentService {
     const leagueFixtures = meta.fixtures || [];
     const playoffs = meta.playoffs || [];
     const table = this.computeStandingsAndForm(leagueFixtures);
+    const { Match, Ball } = models;
     const liveMatch = meta.activeMatchId
       ? await Match.findOne({ matchId: meta.activeMatchId }).lean()
       : null;
@@ -1267,6 +1329,7 @@ class IplTournamentService {
       const up = String(status).toUpperCase();
       list = list.filter((f) => f.status === up);
     }
+    list = sortFixturesByScheduleOrder(list);
     return {
       competitionId: SIM_COMPETITION_ID,
       dataClassification: 'SIMULATED',
@@ -1277,9 +1340,11 @@ class IplTournamentService {
   }
 
   async getMatchDetail(matchId) {
-    const match = await Match.findOne({ matchId }).lean();
+    const models = getSimModels();
+    if (!models) return null;
+    const match = await models.Match.findOne({ matchId }).lean();
     if (!match) return null;
-    const balls = await Ball.find({ matchId }).sort({ seq: 1 }).lean();
+    const balls = await models.Ball.find({ matchId }).sort({ seq: 1 }).lean();
     const scorecard = computeMatchScorecard(match, balls);
     return {
       dataClassification: 'SIMULATED',

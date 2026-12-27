@@ -17,10 +17,17 @@ const {
   ASSOCIATE_T20I_TEAMS,
 } = require('../services/providers/officialTeamsCatalog');
 const {
+  IND_SL_3RD_T20I_2026,
+  getMensT20iPlayersCatalog,
+  getMensT20iSquadByTeamId,
+  getMensT20iMeta,
+} = require('../services/providers/mensT20iCatalog');
+const {
   VERIFIED_COMPETITIONS,
   buildVerifiedFixtures,
 } = require('../services/providers/official2027Provider');
 const { calculateIplPointsTable } = require('../services/iplPointsTableService');
+const iplTournamentService = require('../services/iplTournamentService');
 
 const VALID_CATEGORIES = ['ipl', 't20', 'test'];
 
@@ -66,6 +73,8 @@ function buildCategoryFixtureFilter(category) {
       competitionCategory: 'INTERNATIONAL',
       format: 'T20',
       competitionType: { $ne: 'IPL' },
+      gender: 'MEN',
+      competitionName: { $not: /\bwomen'?s?\b/i },
     };
   }
   return {
@@ -73,6 +82,8 @@ function buildCategoryFixtureFilter(category) {
     competitionCategory: 'INTERNATIONAL',
     format: 'TEST',
     competitionType: { $ne: 'IPL' },
+    gender: 'MEN',
+    competitionName: { $not: /\bwomen'?s?\b/i },
   };
 }
 
@@ -80,8 +91,23 @@ function matchesCategoryFixture(f, category) {
   if (!f || f.isDemo) return false;
   const compType = classifyCompetitionType(f);
   if (category === 'ipl') return compType === 'IPL';
-  if (category === 't20') return f.competitionCategory === 'INTERNATIONAL' && f.format === 'T20' && compType !== 'IPL';
-  return f.competitionCategory === 'INTERNATIONAL' && f.format === 'TEST' && compType !== 'IPL';
+  const isMens =
+    String(f.gender || 'MEN').toUpperCase() === 'MEN' &&
+    !/\bwomen'?s?\b/i.test(String(f.competitionName || ''));
+  if (category === 't20') {
+    return (
+      isMens &&
+      f.competitionCategory === 'INTERNATIONAL' &&
+      f.format === 'T20' &&
+      compType !== 'IPL'
+    );
+  }
+  return (
+    isMens &&
+    f.competitionCategory === 'INTERNATIONAL' &&
+    f.format === 'TEST' &&
+    compType !== 'IPL'
+  );
 }
 
 function buildCategoryTeamFilter(category) {
@@ -92,6 +118,7 @@ function buildCategoryTeamFilter(category) {
     return {
       isPlaceholder: { $ne: true },
       teamType: 'INTERNATIONAL',
+      gender: 'MEN',
       memberStatus: 'FULL_MEMBER',
       supportedFormats: 'TEST',
     };
@@ -111,11 +138,19 @@ function buildCategoryPlayerFilter(category, season) {
     return { teams: { $elemMatch: elem } };
   }
   if (category === 'test') {
-    const elem = { format: 'TEST', league: { $ne: 'IPL' } };
+    const elem = {
+      format: 'TEST',
+      league: { $nin: ['IPL', 'WPL'] },
+      teamName: { $not: /\bwomen'?s?\b/i },
+    };
     if (season) elem.season = String(season).trim();
     return { teams: { $elemMatch: elem } };
   }
-  const elem = { format: { $in: ['T20I', 'T20'] }, league: { $ne: 'IPL' } };
+  const elem = {
+    format: { $in: ['T20I', 'T20'] },
+    league: { $nin: ['IPL', 'WPL'] },
+    teamName: { $not: /\bwomen'?s?\b/i },
+  };
   if (season) elem.season = String(season).trim();
   return { teams: { $elemMatch: elem } };
 }
@@ -159,6 +194,19 @@ function buildCatalogTeamsForCategory(category) {
       syncedToDb: false,
       dataSource: 'verified-catalog',
     }));
+  }
+  if (category === 't20') {
+    return [...FULL_MEMBER_TEAMS, ...ASSOCIATE_T20I_TEAMS].map((t) => {
+      const sq = getMensT20iSquadByTeamId(t.teamId);
+      return {
+        ...t,
+        squadCount: sq.length,
+        availablePlayers: sq.length,
+        squadStatus: sq.length > 0 ? 'CURRENT' : t.squadStatus,
+        syncedToDb: false,
+        dataSource: 'verified-catalog',
+      };
+    });
   }
   return [...FULL_MEMBER_TEAMS, ...ASSOCIATE_T20I_TEAMS].map((t) => ({
     ...t,
@@ -237,14 +285,14 @@ function getScheduleMeta(category, fixtureCount) {
       scheduleStatus: fixtureCount > 0 ? 'ANNOUNCED' : 'PENDING',
       message: fixtureCount > 0 ? null : 'Not yet announced.',
       officialUrl: 'https://www.icc-cricket.com',
-      edition: 'International T20I (Men & Women)',
+      edition: "Men's International T20I",
     };
   }
   return {
     scheduleStatus: fixtureCount > 0 ? 'ANNOUNCED' : 'PENDING',
     message: fixtureCount > 0 ? null : 'Not yet announced.',
     officialUrl: 'https://www.icc-cricket.com',
-    edition: 'ICC Test Cricket & WTC 2025–27',
+    edition: "Men's ICC Test Cricket & WTC 2025–27",
   };
 }
 
@@ -258,6 +306,40 @@ function filterStatusMatches(list, statusQuery) {
   return list.filter((f) => f.status === upper);
 }
 
+async function getIplSimCountsReadOnly() {
+  try {
+    const doc = await iplTournamentService.loadStateDoc();
+    const raw = [
+      ...(Array.isArray(doc?.metadata?.fixtures) ? doc.metadata.fixtures : []),
+      ...(Array.isArray(doc?.metadata?.playoffs) ? doc.metadata.playoffs : []),
+    ];
+    if (raw.length === 0) return null;
+
+    // Deduplicate by matchId/fixtureId and strictly include IPL competition records only
+    const seen = new Set();
+    let live = 0;
+    let upcoming = 0;
+    let completed = 0;
+    let total = 0;
+    for (const f of raw) {
+      const id = String(f?.matchId || f?.fixtureId || '').trim();
+      if (!id || seen.has(id)) continue;
+      if (!/^ipl/i.test(String(f?.competitionId || id))) continue;
+      seen.add(id);
+      total += 1;
+      const st = String(f?.status || '').toUpperCase();
+      if (st === 'LIVE') live += 1;
+      else if (st === 'COMPLETED' || st === 'ABANDONED') completed += 1;
+      else if (st === 'SCHEDULED' || st === 'UPCOMING' || st === 'WAITING_QUALIFICATION') upcoming += 1;
+    }
+    if (total === 0) return null;
+    return { total, live, upcoming, completed, source: 'ipl-sim-db' };
+  } catch (err) {
+    console.warn('[CricketHub] Unable to read IPL simulation fixture counts:', err.message);
+    return { error: true };
+  }
+}
+
 async function getCricketHubSummary(_req, res, next) {
   try {
     const [fixturesInDb, teamsInDb, playersInDb] = await Promise.all([
@@ -269,17 +351,51 @@ async function getCricketHubSummary(_req, res, next) {
     const summary = {};
     for (const category of VALID_CATEGORIES) {
       let matchCount;
+      let liveMatches = 0;
+      let upcomingMatches = 0;
+      let completedMatches = 0;
       let teamCount;
       let playerCount;
       let matchSource;
       let teamSource;
 
       if (fixturesInDb > 0) {
-        matchCount = await Fixture.countDocuments(buildCategoryFixtureFilter(category));
+        const catFilter = buildCategoryFixtureFilter(category);
+        const [totalDb, liveDb, upDb, doneDb] = await Promise.all([
+          Fixture.countDocuments(catFilter),
+          Fixture.countDocuments({ ...catFilter, status: { $in: LIVE_STATUSES } }),
+          Fixture.countDocuments({ ...catFilter, status: { $in: UPCOMING_STATUSES } }),
+          Fixture.countDocuments({ ...catFilter, status: { $in: COMPLETED_STATUSES } }),
+        ]);
+        matchCount = totalDb;
+        liveMatches = liveDb;
+        upcomingMatches = upDb;
+        completedMatches = doneDb;
         matchSource = 'database';
       } else {
-        matchCount = buildCatalogFixturesForCategory(category).length;
+        const catList = buildCatalogFixturesForCategory(category);
+        matchCount = catList.length;
+        liveMatches = catList.filter((f) => LIVE_STATUSES.includes(f.status)).length;
+        upcomingMatches = catList.filter((f) => UPCOMING_STATUSES.includes(f.status)).length;
+        completedMatches = catList.filter((f) => COMPLETED_STATUSES.includes(f.status)).length;
         matchSource = 'verified-catalog';
+      }
+
+      if (category === 'ipl' && matchCount === 0) {
+        const simCounts = await getIplSimCountsReadOnly();
+        if (simCounts?.error) {
+          matchCount = null;
+          liveMatches = null;
+          upcomingMatches = null;
+          completedMatches = null;
+          matchSource = 'error';
+        } else if (simCounts) {
+          matchCount = simCounts.total;
+          liveMatches = simCounts.live;
+          upcomingMatches = simCounts.upcoming;
+          completedMatches = simCounts.completed;
+          matchSource = simCounts.source;
+        }
       }
 
       const catTeamFilter = buildCategoryTeamFilter(category);
@@ -293,20 +409,36 @@ async function getCricketHubSummary(_req, res, next) {
       }
 
       if (playersInDb > 0) {
-        playerCount = await Player.countDocuments(
+        const dbCatPlayers = await Player.countDocuments(
           buildCategoryPlayerFilter(category, category === 'ipl' ? '2027' : '')
         );
+        playerCount =
+          dbCatPlayers > 0
+            ? dbCatPlayers
+            : category === 't20'
+              ? getMensT20iMeta().totalPlayers
+              : category === 'ipl'
+                ? IPL_2027_META.totalPlayers
+                : 0;
       } else {
-        playerCount = category === 'ipl' ? IPL_2027_META.totalPlayers : 0;
+        playerCount =
+          category === 'ipl'
+            ? IPL_2027_META.totalPlayers
+            : category === 't20'
+              ? getMensT20iMeta().totalPlayers
+              : 0;
       }
 
       summary[category] = {
         matches: matchCount,
+        liveMatches,
+        upcomingMatches,
+        completedMatches,
         teams: teamCount,
         players: playerCount,
         matchSource,
         teamSource,
-        schedule: getScheduleMeta(category, matchCount),
+        schedule: getScheduleMeta(category, matchCount || 0),
       };
     }
 
@@ -370,6 +502,23 @@ async function getCricketCategory(req, res, next) {
       completed: allCategoryMatches.filter((f) => COMPLETED_STATUSES.includes(f.status)).length,
     };
 
+    if (category === 'ipl' && matchCounts.total === 0) {
+      const simCounts = await getIplSimCountsReadOnly();
+      if (simCounts?.error) {
+        matchCounts.total = null;
+        matchCounts.live = null;
+        matchCounts.upcoming = null;
+        matchCounts.completed = null;
+        matchSource = 'error';
+      } else if (simCounts) {
+        matchCounts.total = simCounts.total;
+        matchCounts.live = simCounts.live;
+        matchCounts.upcoming = simCounts.upcoming;
+        matchCounts.completed = simCounts.completed;
+        matchSource = simCounts.source;
+      }
+    }
+
     let matches = allCategoryMatches;
     if (season) matches = matches.filter((m) => String(m.season || '') === season || (category === 'test' && String(m.season || '').includes(season)));
     if (statusFilter) matches = filterStatusMatches(matches, statusFilter);
@@ -422,13 +571,20 @@ async function getCricketCategory(req, res, next) {
         { $project: { count: { $size: '$count' } } },
       ]);
       const countMap = new Map(squadCounts.map((c) => [c._id, c.count]));
-      allCategoryTeams = dbTeams.map((t) => ({
-        ...t,
-        squadCount: countMap.get(t.teamId) || 0,
-        availablePlayers: countMap.get(t.teamId) || 0,
-        syncedToDb: true,
-        dataSource: 'database',
-      }));
+      allCategoryTeams = dbTeams.map((t) => {
+        const dbCnt = countMap.get(t.teamId) || 0;
+        const fallbackCnt =
+          category === 't20' && dbCnt === 0 ? getMensT20iSquadByTeamId(t.teamId).length : 0;
+        const effectiveCnt = dbCnt > 0 ? dbCnt : fallbackCnt;
+        return {
+          ...t,
+          squadCount: effectiveCnt,
+          availablePlayers: effectiveCnt,
+          squadStatus: effectiveCnt > 0 ? 'CURRENT' : t.squadStatus,
+          syncedToDb: true,
+          dataSource: dbCnt > 0 ? 'database' : category === 't20' && fallbackCnt > 0 ? 'verified-catalog' : 'database',
+        };
+      });
     } else {
       teamSource = 'verified-catalog';
       allCategoryTeams = buildCatalogTeamsForCategory(category);
@@ -466,9 +622,16 @@ async function getCricketCategory(req, res, next) {
         syncedToDb: true,
         dataSource: 'database',
       }));
+      if (allCategoryPlayers.length === 0 && category === 't20') {
+        playerSource = 'verified-catalog';
+        allCategoryPlayers = getMensT20iPlayersCatalog();
+      }
     } else if (category === 'ipl' && (!season || season === '2027')) {
       playerSource = 'verified-catalog';
       allCategoryPlayers = buildCatalogPlayersForIpl();
+    } else if (category === 't20') {
+      playerSource = 'verified-catalog';
+      allCategoryPlayers = getMensT20iPlayersCatalog();
     } else {
       playerSource = 'verified-catalog';
       allCategoryPlayers = [];
@@ -542,6 +705,7 @@ async function getCricketCategory(req, res, next) {
         synced: dbCatTeamCount > 0 && (category !== 'ipl' || playersInDb > 0),
       },
       providerConfigured,
+      featuredMatch: category === 't20' ? IND_SL_3RD_T20I_2026 : null,
       counts: {
         matches: matchCounts.total,
         liveMatches: matchCounts.live,

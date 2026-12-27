@@ -1,7 +1,6 @@
-const Chat = require('../models/Chat');
-const Match = require('../models/Match');
 const { AppError } = require('../middleware/errorHandler');
 const { moderateChatMessage } = require('./aiService');
+const { getModelsForMatchId } = require('./iplSimDb');
 
 async function postChatMessage({ user, matchId, text }) {
   if (typeof text !== 'string' || !text.trim()) {
@@ -12,6 +11,7 @@ async function postChatMessage({ user, matchId, text }) {
     throw new AppError(400, 'Message text cannot exceed 500 characters');
   }
 
+  const { Match, Chat } = getModelsForMatchId(matchId);
   const match = await Match.exists({ matchId });
   if (!match) {
     throw new AppError(404, `Match "${matchId}" not found`);
@@ -58,6 +58,7 @@ async function postChatMessage({ user, matchId, text }) {
 }
 
 async function getApprovedChatMessages(matchId, limit = 100) {
+  const { Chat } = getModelsForMatchId(matchId);
   const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
   const messages = await Chat.find({ matchId, moderationStatus: 'APPROVED' })
     .sort({ timestamp: -1 })

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import Navbar from './Navbar';
 import MobileBottomNav from './MobileBottomNav';
+import KrikbuzzLogo from './KrikbuzzLogo';
 
 export default function Layout({ children }) {
   return (
@@ -28,10 +29,13 @@ export default function Layout({ children }) {
       </main>
       <footer className="mb-14 border-t border-navy-800 bg-navy-950/90 py-5 text-xs text-slate-300 lg:mb-0">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-3 sm:flex-row sm:px-6">
-          <p className="text-center sm:text-left">
-            <span className="font-semibold text-white">Krikbuzz Live</span> — Real-Time Cricket
-            Match Centre
-          </p>
+          <div className="flex items-center gap-2.5">
+            <KrikbuzzLogo variant="icon" className="h-7 w-7" />
+            <p className="text-center sm:text-left">
+              <span className="font-semibold text-white">Krikbuzz Live</span> — Real-Time Cricket
+              Match Centre
+            </p>
+          </div>
           <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-2">
             <Link to="/live" className="inline-flex min-h-[44px] items-center px-2 hover:text-live-glow">
               Live Match

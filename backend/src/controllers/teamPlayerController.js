@@ -13,6 +13,11 @@ const {
   FULL_MEMBER_TEAMS,
   ASSOCIATE_T20I_TEAMS,
 } = require('../services/providers/officialTeamsCatalog');
+const {
+  getMensT20iPlayersCatalog,
+  getMensT20iSquadByTeamId,
+  getMensT20iPlayerById,
+} = require('../services/providers/mensT20iCatalog');
 
 function escapeRegex(s) {
   return String(s || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -25,18 +30,26 @@ function buildCatalogTeamsForTab(tab) {
     syncedToDb: false,
     dataSource: 'verified-catalog',
   }));
-  const fullMembers = FULL_MEMBER_TEAMS.map((t) => ({
-    ...t,
-    squadCount: 0,
-    syncedToDb: false,
-    dataSource: 'verified-catalog',
-  }));
-  const associates = ASSOCIATE_T20I_TEAMS.map((t) => ({
-    ...t,
-    squadCount: 0,
-    syncedToDb: false,
-    dataSource: 'verified-catalog',
-  }));
+  const fullMembers = FULL_MEMBER_TEAMS.map((t) => {
+    const cnt = tab === 't20i' ? getMensT20iSquadByTeamId(t.teamId).length : 0;
+    return {
+      ...t,
+      squadCount: cnt,
+      squadStatus: cnt > 0 ? 'CURRENT' : t.squadStatus,
+      syncedToDb: false,
+      dataSource: 'verified-catalog',
+    };
+  });
+  const associates = ASSOCIATE_T20I_TEAMS.map((t) => {
+    const cnt = getMensT20iSquadByTeamId(t.teamId).length;
+    return {
+      ...t,
+      squadCount: cnt,
+      squadStatus: cnt > 0 ? 'CURRENT' : t.squadStatus,
+      syncedToDb: false,
+      dataSource: 'verified-catalog',
+    };
+  });
 
   if (tab === 'ipl') return ipl;
   if (tab === 'test') return fullMembers;
@@ -211,6 +224,7 @@ async function listTeams(req, res, next) {
       baseTabFilter.league = 'IPL';
     } else if (tab === 'test') {
       baseTabFilter.teamType = 'INTERNATIONAL';
+      baseTabFilter.gender = 'MEN';
       baseTabFilter.memberStatus = 'FULL_MEMBER';
       baseTabFilter.supportedFormats = 'TEST';
     } else if (tab === 't20i') {
@@ -285,12 +299,18 @@ async function listTeams(req, res, next) {
     const countMap = new Map(squadCounts.map((c) => [c._id, c.count]));
 
     return res.status(200).json({
-      teams: teams.map((t) => ({
-        ...t,
-        squadCount: countMap.get(t.teamId) || 0,
-        syncedToDb: true,
-        dataSource: 'database',
-      })),
+      teams: teams.map((t) => {
+        const dbCnt = countMap.get(t.teamId) || 0;
+        const fallbackCnt = tab === 't20i' && dbCnt === 0 ? getMensT20iSquadByTeamId(t.teamId).length : 0;
+        const effectiveCnt = dbCnt > 0 ? dbCnt : fallbackCnt;
+        return {
+          ...t,
+          squadCount: effectiveCnt,
+          squadStatus: effectiveCnt > 0 ? 'CURRENT' : t.squadStatus,
+          syncedToDb: true,
+          dataSource: dbCnt > 0 ? 'database' : fallbackCnt > 0 ? 'verified-catalog' : 'database',
+        };
+      }),
       total,
       page,
       limit,
@@ -372,6 +392,24 @@ async function getTeamDetail(req, res, next) {
 
       const intlTeam = [...FULL_MEMBER_TEAMS, ...ASSOCIATE_T20I_TEAMS].find((t) => t.teamId === teamId);
       if (intlTeam) {
+        const t20iPlayers = getMensT20iSquadByTeamId(teamId);
+        if (t20iPlayers.length > 0) {
+          const { grouped, breakdown, availableSeasons } = groupPlayersForTeam(
+            t20iPlayers,
+            teamId,
+            seasonFilter
+          );
+          return res.status(200).json({
+            team: { ...intlTeam, squadStatus: 'CURRENT', syncedToDb: false, dataSource: 'verified-catalog' },
+            totalPlayers: t20iPlayers.length,
+            breakdown,
+            availableSeasons,
+            squad: grouped,
+            providerConfigured: Boolean(provider?.isConfigured()),
+            dataSource: 'verified-catalog',
+            squadUnavailableReason: null,
+          });
+        }
         return res.status(200).json({
           team: { ...intlTeam, syncedToDb: false, dataSource: 'verified-catalog' },
           totalPlayers: 0,
@@ -403,18 +441,28 @@ async function getTeamDetail(req, res, next) {
     }
 
     const players = await Player.find(playerQuery).sort({ role: 1, fullName: 1 }).lean();
-    const { grouped, breakdown, availableSeasons } = groupPlayersForTeam(players, teamId, seasonFilter);
+    const effectivePlayers =
+      players.length > 0
+        ? players
+        : team.teamType === 'INTERNATIONAL' && team.gender === 'MEN'
+          ? getMensT20iSquadByTeamId(teamId)
+          : [];
+    const { grouped, breakdown, availableSeasons } = groupPlayersForTeam(
+      effectivePlayers,
+      teamId,
+      seasonFilter
+    );
 
     return res.status(200).json({
-      team: { ...team, syncedToDb: true, dataSource: 'database' },
-      totalPlayers: players.length,
+      team: { ...team, syncedToDb: true, dataSource: players.length > 0 ? 'database' : effectivePlayers.length > 0 ? 'verified-catalog' : 'database' },
+      totalPlayers: effectivePlayers.length,
       breakdown,
       availableSeasons,
       squad: grouped,
       providerConfigured: Boolean(provider?.isConfigured()),
-      dataSource: 'database',
+      dataSource: players.length > 0 ? 'database' : effectivePlayers.length > 0 ? 'verified-catalog' : 'database',
       squadUnavailableReason:
-        players.length === 0
+        effectivePlayers.length === 0
           ? team.league === 'IPL'
             ? 'Squad not synced yet. An admin can click "Sync IPL 2027 Squads" in the Admin Dashboard to load the verified post-auction 2027 squad.'
             : provider?.isConfigured()
@@ -435,7 +483,7 @@ async function listPlayers(req, res, next) {
 
     const totalPlayersInDb = await Player.countDocuments();
     if (totalPlayersInDb === 0) {
-      let catalog = buildAllCatalogPlayers();
+      let catalog = [...buildAllCatalogPlayers(), ...getMensT20iPlayersCatalog()];
       if (req.query.search) {
         const rx = new RegExp(escapeRegex(req.query.search), 'i');
         catalog = catalog.filter(
@@ -546,6 +594,12 @@ async function getPlayerDetail(req, res, next) {
     }
 
     // Read-only verified catalog fallback when player is not yet synced into MongoDB
+    if (playerId.startsWith('t20i:')) {
+      const foundT20i = getMensT20iPlayerById(playerId);
+      if (foundT20i) {
+        return res.status(200).json({ player: foundT20i });
+      }
+    }
     if (playerId.startsWith('ipl2027:')) {
       for (const franchise of IPL_2027_FRANCHISES) {
         const found = franchise.players.find((p) => p.playerId === playerId);

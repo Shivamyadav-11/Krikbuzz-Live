@@ -1,5 +1,6 @@
 const Match = require('../models/Match');
 const Ball = require('../models/Ball');
+const { getModelsForMatchId, getSimModels, isDedicatedSimDbActive } = require('../services/iplSimDb');
 const { AppError } = require('../middleware/errorHandler');
 const { computeMatchScorecard } = require('../services/scoringEngine');
 const {
@@ -17,7 +18,7 @@ function sanitizeMatch(match) {
   const isDemoMatch = copy.isDemo !== false && copy.sourceType !== 'REAL';
 
   if (copy.metadata) {
-    const { lineups, pendingDemoTeams, ...restMeta } = copy.metadata;
+    const { lineups, customLineups, pendingDemoTeams, ...restMeta } = copy.metadata;
     copy.metadata = {
       ...restMeta,
       ...(isDemoMatch ? { disclaimer: SIMULATED_LABEL } : {}),
@@ -56,7 +57,15 @@ async function listMatches(req, res, next) {
     if (req.query.status) {
       query.status = String(req.query.status).toUpperCase();
     }
-    const matches = await Match.find(query).sort({ createdAt: 1 }).lean();
+    let matches = [];
+    if (req.query.category === 'ipl' && isDedicatedSimDbActive()) {
+      const sim = getSimModels();
+      if (sim?.Match) {
+        matches = await sim.Match.find(query).sort({ createdAt: 1 }).lean();
+      }
+    } else {
+      matches = await Match.find(query).sort({ createdAt: 1 }).lean();
+    }
     return res.status(200).json({
       matches: matches.map(sanitizeMatch),
     });
@@ -67,7 +76,8 @@ async function listMatches(req, res, next) {
 
 async function getMatch(req, res, next) {
   try {
-    const match = await Match.findOne({ matchId: req.params.id }).lean();
+    const { Match: TargetMatch } = getModelsForMatchId(req.params.id);
+    const match = await TargetMatch.findOne({ matchId: req.params.id }).lean();
     if (!match) {
       throw new AppError(404, `Match "${req.params.id}" not found`);
     }
@@ -88,7 +98,8 @@ async function getMatchBalls(req, res, next) {
     }
 
     // Replay across ALL cycles with NO hard cap
-    const balls = await Ball.find({
+    const { Ball: TargetBall } = getModelsForMatchId(matchId);
+    const balls = await TargetBall.find({
       matchId,
       seq: { $gt: since },
     })
@@ -129,12 +140,13 @@ async function getMatchBalls(req, res, next) {
 async function getScorecard(req, res, next) {
   try {
     const matchId = req.params.id;
-    const match = await Match.findOne({ matchId }).lean();
+    const { Match: TargetMatch, Ball: TargetBall } = getModelsForMatchId(matchId);
+    const match = await TargetMatch.findOne({ matchId }).lean();
     if (!match) {
       throw new AppError(404, `Match "${matchId}" not found`);
     }
     const currentCycle = match.cycle || match.metadata?.cycle || 1;
-    const balls = await Ball.find(Ball.buildCycleFilter(matchId, currentCycle))
+    const balls = await TargetBall.find((TargetBall.buildCycleFilter || Ball.buildCycleFilter)(matchId, currentCycle))
       .sort({ seq: 1 })
       .lean();
     const scorecard = computeMatchScorecard(match, balls);
@@ -148,7 +160,8 @@ async function getScorecard(req, res, next) {
 async function getInningsSummary(req, res, next) {
   try {
     const matchId = req.params.id;
-    const match = await Match.findOne({ matchId }).lean();
+    const { Match: TargetMatch, Ball: TargetBall } = getModelsForMatchId(matchId);
+    const match = await TargetMatch.findOne({ matchId }).lean();
     if (!match) {
       throw new AppError(404, `Match "${matchId}" not found`);
     }
@@ -160,7 +173,7 @@ async function getInningsSummary(req, res, next) {
 
     // Safeguard: never return a summary for an innings that has not actually ended
     if (summaries.length > 0) {
-      const balls = await Ball.find(Ball.buildCycleFilter(matchId, currentCycle))
+      const balls = await TargetBall.find((TargetBall.buildCycleFilter || Ball.buildCycleFilter)(matchId, currentCycle))
         .sort({ seq: 1 })
         .lean();
       const scorecard = computeMatchScorecard(match, balls);
@@ -235,7 +248,8 @@ async function simulateMatch(req, res, next) {
 async function getWinProbability(req, res, next) {
   try {
     const matchId = req.params.id;
-    const match = await Match.findOne({ matchId }).lean();
+    const { Match: TargetMatch, Ball: TargetBall } = getModelsForMatchId(matchId);
+    const match = await TargetMatch.findOne({ matchId }).lean();
     if (!match) {
       throw new AppError(404, `Match "${matchId}" not found`);
     }
@@ -249,7 +263,7 @@ async function getWinProbability(req, res, next) {
     let current = latestSnap;
     if (!current || current.seq < lastSeq) {
       const currentCycle = match.cycle || match.metadata?.cycle || 1;
-      const balls = await Ball.find(Ball.buildCycleFilter(matchId, currentCycle))
+      const balls = await TargetBall.find((TargetBall.buildCycleFilter || Ball.buildCycleFilter)(matchId, currentCycle))
         .sort({ seq: 1 })
         .lean();
       current = calculateWinProbability(match, balls);

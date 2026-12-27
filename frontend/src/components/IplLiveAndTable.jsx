@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
   AlertCircle,
+  CalendarDays,
   CheckCircle2,
   ClipboardList,
+  MapPin,
   RefreshCw,
   Sparkles,
   Trophy,
@@ -48,7 +50,7 @@ function ballChip(ball) {
   return { label: String(r), cls: 'bg-navy-700 text-white' };
 }
 
-function LiveIplMatchCentre({ detail }) {
+const LiveIplMatchCentre = memo(function LiveIplMatchCentre({ detail }) {
   const scores = Array.isArray(detail.scores) ? detail.scores : [];
   const activeScore = scores.find((s) => s.innings === detail.currentInnings) || scores[scores.length - 1];
   const batters = Array.isArray(detail.currentBatters) ? detail.currentBatters : [];
@@ -105,7 +107,7 @@ function LiveIplMatchCentre({ detail }) {
                   </div>
                 </div>
                 {innScore ? (
-                  <div className="shrink-0 text-right">
+                  <div className="min-w-[6.5rem] shrink-0 text-right tabular-nums">
                     <div className="font-mono text-2xl font-black leading-none text-live-glow sm:text-3xl">
                       {innScore.runs}/{innScore.wickets}
                     </div>
@@ -243,9 +245,9 @@ function LiveIplMatchCentre({ detail }) {
       </div>
     </article>
   );
-}
+});
 
-function CompletedMatchCard({ match }) {
+const CompletedMatchCard = memo(function CompletedMatchCard({ match }) {
   const scores = Array.isArray(match.currentScore?.scores) ? match.currentScore.scores : [];
   const matchId = match.matchId || match.fixtureId;
   return (
@@ -308,12 +310,137 @@ function CompletedMatchCard({ match }) {
       </div>
     </article>
   );
+});
+
+function formatScheduleDayKey(dateStr) {
+  if (!dateStr) return 'TBA';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return 'TBA';
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(d);
 }
 
+function displayFixtureStatus(rawStatus) {
+  const s = String(rawStatus || 'SCHEDULED').toUpperCase();
+  if (s === 'LIVE' || s === 'INNINGS_BREAK') return 'LIVE';
+  if (s === 'COMPLETED') return 'COMPLETED';
+  return 'UPCOMING';
+}
+
+const ScheduleFixtureRow = memo(function ScheduleFixtureRow({ fixture, liveDetail }) {
+  const status = displayFixtureStatus(fixture.status);
+  const isLive = status === 'LIVE' && liveDetail?.matchId === fixture.matchId;
+  const isCompleted = status === 'COMPLETED';
+  const scores = isLive
+    ? liveDetail.scores || []
+    : Array.isArray(fixture.currentScore?.scores)
+      ? fixture.currentScore.scores
+      : [];
+  const venueText = [fixture.venue, fixture.city].filter(Boolean).join(', ');
+  const matchId = fixture.matchId || fixture.fixtureId;
+
+  return (
+    <article
+      className={`rounded-xl border p-3 transition-colors ${
+        isLive
+          ? 'border-live-bright/50 bg-live-bright/10'
+          : isCompleted
+            ? 'border-navy-700/70 bg-navy-950/60'
+            : 'border-navy-800 bg-navy-950/40'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px]">
+          <span className="font-black uppercase tracking-wider text-live-glow">
+            {fixture.matchNumber ? `Match ${fixture.matchNumber}` : 'IPL'}
+            {fixture.stage && fixture.stage !== 'League' ? ` • ${fixture.stage}` : ''}
+          </span>
+          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-300">
+            Simulated Dev Schedule
+          </span>
+        </div>
+        <span
+          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+            status === 'LIVE'
+              ? 'bg-live-bright/20 text-live-glow'
+              : status === 'COMPLETED'
+                ? 'bg-slate-600/30 text-slate-200'
+                : 'bg-sky-500/15 text-sky-300'
+          }`}
+        >
+          {status === 'LIVE' && (
+            <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-live-bright animate-pulse-live" />
+          )}
+          {status}
+        </span>
+      </div>
+
+      <div className="mt-2.5 grid gap-1.5">
+        {[fixture.teamA, fixture.teamB].map((team, idx) => {
+          const sc = isLive
+            ? scores.find((s) => s.battingTeam === team?.name || s.battingTeam === team?.shortName)
+            : scores[idx];
+          return (
+            <div key={team?.teamId || idx} className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <TeamBadge team={team} />
+                <span className="truncate text-xs font-bold text-white sm:text-sm">
+                  {team?.name || 'TBD'}
+                </span>
+              </div>
+              {sc ? (
+                <span className="shrink-0 font-mono text-xs font-black text-live-glow sm:text-sm">
+                  {sc.runs}/{sc.wickets}
+                  <span className="ml-1 text-[10px] font-normal text-slate-400">
+                    ({sc.oversDisplay || sc.overs} ov)
+                  </span>
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      {isCompleted && fixture.result?.description && (
+        <div className="mt-2 rounded-lg bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+          {fixture.result.description}
+        </div>
+      )}
+
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+        <span className="inline-flex min-w-0 items-center gap-1 truncate">
+          <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="truncate">{venueText || 'Venue TBA'}</span>
+        </span>
+        {(status === 'LIVE' || status === 'COMPLETED') && (
+          <div className="flex flex-wrap gap-1.5">
+            <Link
+              to={`/match/${encodeURIComponent(matchId)}`}
+              className="btn-primary !min-h-[30px] !px-2.5 !py-1 !text-[10px]"
+            >
+              Match Centre
+            </Link>
+            <Link
+              to={`/match/${encodeURIComponent(matchId)}/scorecard`}
+              className="btn-secondary !min-h-[30px] !px-2.5 !py-1 !text-[10px]"
+            >
+              Scorecard
+            </Link>
+          </div>
+        )}
+      </div>
+    </article>
+  );
+});
+
 /**
- * Continuous Sequential IPL Live Page.
- * Displays ONLY: Currently LIVE match (with inline Match Centre), Completed Results, and live Points Table.
- * NO future schedule, NO upcoming matches list, NO calendar, NO Official/Simulated mode switch.
+ * IPL Match Schedule, Live Match Centre & Points Table (single fixture source).
+ * Day-wise schedule stays visible while matches execute sequentially regardless of future calendar dates.
  */
 export default function IplLiveAndTable({
   officialTeams = [],
@@ -321,21 +448,30 @@ export default function IplLiveAndTable({
   onRetryParent = null,
 }) {
   const [overview, setOverview] = useState(null);
-  const [completedMatches, setCompletedMatches] = useState([]);
+  const [allFixtures, setAllFixtures] = useState([]);
   const [tableData, setTableData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  const loadOverviewOnly = useCallback(async () => {
+    try {
+      const ovRes = await iplSimAPI.overview();
+      setOverview(ovRes);
+      setError('');
+    } catch {
+      // Keep current smooth view during transient poll errors
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
     try {
-      const [ovRes, doneRes, ptsRes] = await Promise.all([
+      const [ovRes, fxRes, ptsRes] = await Promise.all([
         iplSimAPI.overview(),
-        iplSimAPI.fixtures({ stage: 'all', status: 'COMPLETED' }),
+        iplSimAPI.fixtures({ stage: 'all' }),
         iplSimAPI.pointsTable(),
       ]);
       setOverview(ovRes);
-      const completed = Array.isArray(doneRes?.fixtures) ? doneRes.fixtures : [];
-      setCompletedMatches(completed.slice().reverse());
+      setAllFixtures(Array.isArray(fxRes?.fixtures) ? fxRes.fixtures : []);
       setTableData(ptsRes);
       setError('');
     } catch (err) {
@@ -357,19 +493,29 @@ export default function IplLiveAndTable({
     loadAll();
   }, [loadAll]);
 
-  // Real-time updates via existing plain WebSocket (/ws?matchId=ipl-2027-sim) with debounce & auto-reconnect
+  // Real-time updates via existing plain WebSocket (/ws?matchId=ipl-2027-sim)
+  // Ball events refresh ONLY the live overview; full fixtures & points table only refetch on transitions!
   useEffect(() => {
     const wsUrl = WS_BASE.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws?matchId=ipl-2027-sim';
     let socket = null;
     let closed = false;
     let reconnectTimer = null;
-    let refreshTimer = null;
+    let overviewTimer = null;
+    let fullTimer = null;
     let attempt = 0;
 
-    const scheduleRefresh = () => {
-      if (closed || refreshTimer) return;
-      refreshTimer = setTimeout(() => {
-        refreshTimer = null;
+    const scheduleOverviewRefresh = () => {
+      if (closed || overviewTimer) return;
+      overviewTimer = setTimeout(() => {
+        overviewTimer = null;
+        if (!closed) loadOverviewOnly();
+      }, 350);
+    };
+
+    const scheduleFullRefresh = () => {
+      if (closed || fullTimer) return;
+      fullTimer = setTimeout(() => {
+        fullTimer = null;
         if (!closed) loadAll();
       }, 250);
     };
@@ -381,7 +527,25 @@ export default function IplLiveAndTable({
         socket.onopen = () => {
           attempt = 0;
         };
-        socket.onmessage = scheduleRefresh;
+        socket.onmessage = (event) => {
+          if (closed) return;
+          let msg;
+          try {
+            msg = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          if (
+            msg?.type === 'match_started' ||
+            msg?.type === 'match_completed' ||
+            msg?.type === 'points_table_updated' ||
+            msg?.type === 'tournament_status'
+          ) {
+            scheduleFullRefresh();
+          } else {
+            scheduleOverviewRefresh();
+          }
+        };
         socket.onclose = () => {
           if (closed) return;
           const delay = Math.min(1000 * Math.pow(2, attempt), 10000);
@@ -398,18 +562,46 @@ export default function IplLiveAndTable({
     return () => {
       closed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (refreshTimer) clearTimeout(refreshTimer);
+      if (overviewTimer) clearTimeout(overviewTimer);
+      if (fullTimer) clearTimeout(fullTimer);
       try {
         socket?.close();
       } catch {
         // Ignore
       }
     };
-  }, [loadAll]);
+  }, [loadAll, loadOverviewOnly]);
 
   const liveDetail = overview?.liveMatchDetail || null;
   const schedulerHealth = overview?.schedulerHealth || null;
   const combinedError = error || parentError || '';
+  const completedMatches = useMemo(
+    () => allFixtures.filter((f) => f.status === 'COMPLETED').slice().reverse(),
+    [allFixtures]
+  );
+  const liveCount = useMemo(
+    () => allFixtures.filter((f) => displayFixtureStatus(f.status) === 'LIVE').length,
+    [allFixtures]
+  );
+  const upcomingCount = useMemo(
+    () => allFixtures.filter((f) => displayFixtureStatus(f.status) === 'UPCOMING').length,
+    [allFixtures]
+  );
+
+  const dayGroups = useMemo(
+    () =>
+      allFixtures.reduce((acc, fx) => {
+        const key = formatScheduleDayKey(fx.scheduledAt || fx.startTimeUtc);
+        const last = acc[acc.length - 1];
+        if (last && last.day === key) {
+          last.items.push(fx);
+        } else {
+          acc.push({ day: key, items: [fx] });
+        }
+        return acc;
+      }, []),
+    [allFixtures]
+  );
   const hasStandings = Boolean(tableData?.standings?.length > 0);
   const displayRows = hasStandings
     ? tableData.standings
@@ -502,6 +694,48 @@ export default function IplLiveAndTable({
                       </p>
                     )}
                   </div>
+                )}
+              </div>
+
+              {/* DAY-WISE IPL MATCH SCHEDULE (single source of truth for execution order) */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-base font-black text-white">
+                    <CalendarDays className="h-5 w-5 text-sky-300" aria-hidden="true" />
+                    IPL Match Schedule (Day-wise)
+                  </h2>
+                  <span className="text-[11px] font-semibold text-slate-300">
+                    LIVE ({liveCount}) • UPCOMING ({upcomingCount}) • COMPLETED ({completedMatches.length})
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Official BCCI match-by-match IPL 2027 dates are not yet announced. Dates shown below are simulated development schedule dates used for display order only — simulation starts automatically without waiting for future calendar dates.
+                </p>
+                {dayGroups.length > 0 ? (
+                  <div className="space-y-4">
+                    {dayGroups.map((group) => (
+                      <div key={group.day} className="space-y-2">
+                        <div className="flex items-center gap-2 border-b border-navy-800 pb-1 text-xs font-black uppercase tracking-wider text-slate-300">
+                          <CalendarDays className="h-3.5 w-3.5 text-live-glow" aria-hidden="true" />
+                          <span>{group.day}</span>
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            ({group.items.length} {group.items.length === 1 ? 'match' : 'matches'})
+                          </span>
+                        </div>
+                        <div className="space-y-2.5">
+                          {group.items.map((fx) => (
+                            <ScheduleFixtureRow
+                              key={fx.matchId || fx.fixtureId}
+                              fixture={fx}
+                              liveDetail={liveDetail?.matchId === fx.matchId ? liveDetail : null}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="card p-5 text-xs text-slate-300">No IPL fixtures available.</div>
                 )}
               </div>
 

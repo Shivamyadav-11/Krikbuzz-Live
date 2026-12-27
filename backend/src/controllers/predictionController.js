@@ -1,9 +1,10 @@
-const Match = require('../models/Match');
+const { getModelsForMatchId } = require('../services/iplSimDb');
 const {
   getOpenPredictionWindow,
   submitPrediction,
   getUserPredictions,
   getLeaderboard,
+  getOverallLeaderboard,
 } = require('../services/predictionService');
 
 async function createPrediction(req, res, next) {
@@ -25,6 +26,7 @@ async function createPrediction(req, res, next) {
 
 async function listMyPredictions(req, res, next) {
   try {
+    const { Match } = getModelsForMatchId(req.params.id);
     const [predictions, match] = await Promise.all([
       getUserPredictions(req.user._id, req.params.id),
       Match.findOne({ matchId: req.params.id }).lean(),
@@ -45,8 +47,18 @@ async function getMatchLeaderboard(req, res, next) {
   }
 }
 
+async function getGlobalLeaderboard(_req, res, next) {
+  try {
+    const result = await getOverallLeaderboard();
+    return res.status(200).json(result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   createPrediction,
   listMyPredictions,
   getMatchLeaderboard,
+  getGlobalLeaderboard,
 };

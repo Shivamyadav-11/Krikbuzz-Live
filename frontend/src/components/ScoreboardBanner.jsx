@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Flame, MapPin, Radio, TrendingUp } from 'lucide-react';
 import { getBallBadge, statusColor } from '../utils/format';
 import PushNotificationButton from './PushNotificationButton';
 
-export default function ScoreboardBanner({
+function ScoreboardBanner({
   match,
   balls = [],
   scorecard = null,
-  lastScorePulse = 0,
   wicketAlertsEnabled = false,
   onEnableAlerts = null,
 }) {
@@ -110,15 +109,12 @@ export default function ScoreboardBanner({
             {battingTeam} batting vs {bowlingTeam}
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-3">
-            <div
-              key={lastScorePulse}
-              className="animate-score-pop text-4xl font-black tabular-nums tracking-tight text-slate-900 dark:text-white sm:text-5xl"
-            >
+            <div className="min-w-[7.5rem] text-4xl font-black tabular-nums tracking-tight text-slate-900 dark:text-white sm:min-w-[9rem] sm:text-5xl">
               <span>{match.score ?? 0}</span>
               <span className="mx-0.5 text-slate-500 dark:text-slate-400">/</span>
               <span className="text-live dark:text-live-glow">{match.wickets ?? 0}</span>
             </div>
-            <div className="text-lg font-bold tabular-nums text-slate-700 dark:text-slate-200 sm:text-xl">
+            <div className="min-w-[5.5rem] text-lg font-bold tabular-nums text-slate-700 dark:text-slate-200 sm:text-xl">
               ({oversDisplay} <span className="text-sm font-semibold text-slate-600 dark:text-slate-300">ov</span>)
             </div>
           </div>
@@ -151,6 +147,55 @@ export default function ScoreboardBanner({
               {match.metadata.result}
             </div>
           )}
+          {String(match.format || '').toUpperCase() === 'TEST' &&
+            Array.isArray(scorecard?.innings) &&
+            scorecard.innings.length > 0 && (
+              <div className="mt-3 space-y-1.5">
+                <div className="flex flex-wrap gap-2">
+                  {scorecard.innings.slice(0, 4).map((inn) => (
+                    <span
+                      key={`test-inn-${inn.innings}`}
+                      className="rounded-lg bg-navy-950/70 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-slate-200 ring-1 ring-navy-700"
+                    >
+                      {inn.innings === 1 ? '1st' : inn.innings === 2 ? '2nd' : inn.innings === 3 ? '3rd' : '4th'}:{' '}
+                      <strong className="text-white">
+                        {inn.battingTeam} {inn.runs}/{inn.wickets}
+                      </strong>{' '}
+                      ({inn.oversDisplay})
+                    </span>
+                  ))}
+                  {(match.metadata?.followOn || match.testContext?.followOn) && (
+                    <span className="rounded-lg bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300 ring-1 ring-amber-400/30">
+                      Follow-on
+                    </span>
+                  )}
+                </div>
+                {scorecard.innings.length >= 2 && (() => {
+                  const totals = new Map();
+                  for (const inn of scorecard.innings) {
+                    totals.set(inn.battingTeam, (totals.get(inn.battingTeam) || 0) + Number(inn.runs || 0));
+                  }
+                  const entries = Array.from(totals.entries());
+                  if (entries.length < 2) return null;
+                  const [t1, r1] = entries[0];
+                  const [t2, r2] = entries[1];
+                  const diff = r1 - r2;
+                  const msg =
+                    scorecard.innings.length === 4 && target
+                      ? `${t2} need ${Math.max(0, target - Number(scorecard.innings[3].runs || 0))} runs (Target ${target})`
+                      : diff > 0
+                        ? `${t1} lead by ${diff} runs`
+                        : diff < 0
+                          ? `${t2} lead by ${Math.abs(diff)} runs`
+                          : 'Scores level';
+                  return (
+                    <div className="text-xs font-semibold text-sky-300">
+                      {msg}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:col-span-6">
@@ -262,3 +307,5 @@ export default function ScoreboardBanner({
     </section>
   );
 }
+
+export default memo(ScoreboardBanner);

@@ -210,7 +210,6 @@ export default function LiveMatchPage() {
         match={match}
         balls={balls}
         scorecard={scorecard}
-        lastScorePulse={lastScorePulse}
         wicketAlertsEnabled={wicketAlertsEnabled}
         onEnableAlerts={enableWicketAlerts}
       />

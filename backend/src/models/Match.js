@@ -61,7 +61,7 @@ const matchSchema = new mongoose.Schema(
       type: Number,
       default: 1,
       min: 1,
-      max: 2,
+      max: 4,
     },
     currentOver: {
       type: Number,

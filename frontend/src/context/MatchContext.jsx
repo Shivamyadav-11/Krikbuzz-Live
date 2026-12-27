@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { matchAPI, WS_BASE } from '../api/client';
 import { requestWicketNotification } from '../utils/format';
 
@@ -113,7 +113,22 @@ export function MatchProvider({ children }) {
       setOfflineUpdatedAt(null);
       const nowIso = new Date().toISOString();
       if (data?.match) {
-        setMatch(data.match);
+        setMatch((prev) => {
+          if (
+            prev &&
+            prev.matchId === data.match.matchId &&
+            prev.status === data.match.status &&
+            prev.score === data.match.score &&
+            prev.wickets === data.match.wickets &&
+            prev.currentInnings === data.match.currentInnings &&
+            prev.currentOver === data.match.currentOver &&
+            prev.currentBall === data.match.currentBall &&
+            prev.metadata?.oversDisplay === data.match.metadata?.oversDisplay
+          ) {
+            return prev;
+          }
+          return data.match;
+        });
       }
       if (Array.isArray(data?.inningsSummaries)) {
         setInningsSummaries(data.inningsSummaries);
@@ -138,13 +153,13 @@ export function MatchProvider({ children }) {
   const scheduleScorecardRefresh = useCallback(
     (matchId) => {
       if (scorecardTimerRef.current) return;
+      // Throttle scorecard refresh to avoid hammering HTTP on rapid ball events
       scorecardTimerRef.current = setTimeout(() => {
         scorecardTimerRef.current = null;
         refreshScorecard(matchId);
-        refreshMatches();
-      }, 600);
+      }, 1500);
     },
-    [refreshScorecard, refreshMatches]
+    [refreshScorecard]
   );
 
   const refreshLeaderboard = useCallback(async (matchId) => {
@@ -186,7 +201,6 @@ export function MatchProvider({ children }) {
       setLastUpdatedAt(new Date().toISOString());
 
       if (!isReplay) {
-        setLastScorePulse(Date.now());
         if (incoming.wickets > 0 || incoming.isWicket) {
           requestWicketNotification(incoming, matchRef.current?.teams);
         }
@@ -532,39 +546,76 @@ export function MatchProvider({ children }) {
     return granted;
   }, []);
 
-  return (
-    <MatchContext.Provider
-      value={{
-        matches,
-        activeMatchId,
-        setActiveMatchId,
-        match,
-        balls,
-        scorecard,
-        chatMessages,
-        leaderboard,
-        inningsSummaries,
-        winProbability,
-        winProbHistory,
-        connectionState,
-        loading,
-        error,
-        lastUpdatedAt,
-        isOffline,
-        offlineUpdatedAt,
-        lastScorePulse,
-        wicketAlertsEnabled,
-        enableWicketAlerts,
-        refreshMatches,
-        refreshScorecard: () => (activeMatchId ? refreshScorecard(activeMatchId) : undefined),
-        refreshLeaderboard: () => (activeMatchId ? refreshLeaderboard(activeMatchId) : undefined),
-        appendChat,
-        reloadMatch: () => (activeMatchId ? loadMatchData(activeMatchId) : undefined),
-      }}
-    >
-      {children}
-    </MatchContext.Provider>
+  const boundRefreshScorecard = useCallback(
+    () => (activeMatchId ? refreshScorecard(activeMatchId) : undefined),
+    [activeMatchId, refreshScorecard]
   );
+  const boundRefreshLeaderboard = useCallback(
+    () => (activeMatchId ? refreshLeaderboard(activeMatchId) : undefined),
+    [activeMatchId, refreshLeaderboard]
+  );
+  const boundReloadMatch = useCallback(
+    () => (activeMatchId ? loadMatchData(activeMatchId) : undefined),
+    [activeMatchId, loadMatchData]
+  );
+
+  const contextValue = useMemo(
+    () => ({
+      matches,
+      activeMatchId,
+      setActiveMatchId,
+      match,
+      balls,
+      scorecard,
+      chatMessages,
+      leaderboard,
+      inningsSummaries,
+      winProbability,
+      winProbHistory,
+      connectionState,
+      loading,
+      error,
+      lastUpdatedAt,
+      isOffline,
+      offlineUpdatedAt,
+      lastScorePulse,
+      wicketAlertsEnabled,
+      enableWicketAlerts,
+      refreshMatches,
+      refreshScorecard: boundRefreshScorecard,
+      refreshLeaderboard: boundRefreshLeaderboard,
+      appendChat,
+      reloadMatch: boundReloadMatch,
+    }),
+    [
+      matches,
+      activeMatchId,
+      match,
+      balls,
+      scorecard,
+      chatMessages,
+      leaderboard,
+      inningsSummaries,
+      winProbability,
+      winProbHistory,
+      connectionState,
+      loading,
+      error,
+      lastUpdatedAt,
+      isOffline,
+      offlineUpdatedAt,
+      lastScorePulse,
+      wicketAlertsEnabled,
+      enableWicketAlerts,
+      refreshMatches,
+      boundRefreshScorecard,
+      boundRefreshLeaderboard,
+      appendChat,
+      boundReloadMatch,
+    ]
+  );
+
+  return <MatchContext.Provider value={contextValue}>{children}</MatchContext.Provider>;
 }
 
 export function useMatch() {

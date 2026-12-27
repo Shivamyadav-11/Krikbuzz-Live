@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -12,15 +12,17 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import { cricketAPI } from '../api/client';
+import { cricketAPI, WS_BASE } from '../api/client';
 import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
 import IplLiveAndTable from '../components/IplLiveAndTable';
+import TestLiveAndSeries from '../components/TestLiveAndSeries';
+import WorldCup2027Page from './WorldCup2027Page';
 
 const CATEGORIES = [
   { id: 'ipl', label: 'IPL', subtitle: 'Franchise T20', icon: Trophy },
-  { id: 't20', label: 'International T20', subtitle: 'Men & Women T20I', icon: Globe2 },
-  { id: 'test', label: 'Test Cricket', subtitle: '5-Day WTC & Bilaterals', icon: Shield },
+  { id: 't20', label: 'T20', subtitle: "Men's T20 World Cup", icon: Globe2 },
+  { id: 'test', label: 'Test Cricket', subtitle: "Men's 5-Day WTC & Bilaterals", icon: Shield },
 ];
 
 const SECTIONS = [
@@ -82,11 +84,43 @@ function formatTestRange(startStr, endStr) {
   return `${start} – ${fmt.format(new Date(endStr))}`;
 }
 
-function HubMatchCard({ match, category }) {
+function computeTestSituation(scores = [], testCtx = null, teamAName = 'Team A', teamBName = 'Team B') {
+  if (testCtx?.statusText) return testCtx.statusText;
+  if (!Array.isArray(scores) || scores.length < 2) return null;
+  if (testCtx?.target && scores.length >= 4) {
+    const needed = Math.max(0, Number(testCtx.target) - Number(scores[3].runs || 0));
+    return needed === 0 ? 'Target reached' : `Need ${needed} runs to win (Target ${testCtx.target})`;
+  }
+  const totalsByTeam = new Map();
+  scores.forEach((inn, idx) => {
+    const key = inn.inning || (idx % 2 === 0 ? teamAName : teamBName);
+    totalsByTeam.set(key, (totalsByTeam.get(key) || 0) + Number(inn.runs || 0));
+  });
+  const entries = Array.from(totalsByTeam.entries());
+  if (entries.length >= 2) {
+    const [t1, r1] = entries[0];
+    const [t2, r2] = entries[1];
+    if (scores.length === 4) {
+      const target = r1 + 1;
+      const needed = Math.max(0, target - r2);
+      return needed === 0 ? `${t2} reached target ${target}` : `${t2} need ${needed} runs (Target ${target})`;
+    }
+    const diff = r1 - r2;
+    if (diff > 0) return `${t1} lead by ${diff} runs`;
+    if (diff < 0) return `${t2} lead by ${Math.abs(diff)} runs`;
+    return 'Scores level';
+  }
+  return null;
+}
+
+const HubMatchCard = memo(function HubMatchCard({ match, category }) {
   const isTest = category === 'test';
   const statusClass = STATUS_STYLES[match.status] || STATUS_STYLES.UPCOMING;
   const scores = Array.isArray(match.currentScore?.scores) ? match.currentScore.scores : [];
   const testCtx = match.testContext || null;
+  const testSituation = isTest
+    ? computeTestSituation(scores, testCtx, match.teamA?.name, match.teamB?.name)
+    : null;
 
   return (
     <article className="card flex flex-col justify-between gap-3 p-4 sm:p-5">
@@ -141,7 +175,7 @@ function HubMatchCard({ match, category }) {
               </span>
             </div>
             {!isTest && scores[idx] ? (
-              <span className="shrink-0 font-mono text-sm font-extrabold text-live-glow">
+              <span className="min-w-[5.5rem] shrink-0 text-right font-mono text-sm font-extrabold tabular-nums text-live-glow">
                 {scores[idx].runs}/{scores[idx].wickets}
                 <span className="ml-1 text-[11px] font-medium text-slate-400">({scores[idx].overs} ov)</span>
               </span>
@@ -152,13 +186,19 @@ function HubMatchCard({ match, category }) {
         {isTest && scores.length > 0 && (
           <div className="mt-2 grid gap-1.5 border-t border-navy-700/70 pt-2 text-[11px] sm:grid-cols-2">
             {scores.slice(0, 4).map((inn, i) => (
-              <div key={i} className="flex items-center justify-between rounded bg-navy-900 px-2 py-1">
+              <div key={`${match.fixtureId}-inn-${i + 1}`} className="flex items-center justify-between gap-2 rounded bg-navy-900 px-2 py-1">
                 <span className="truncate text-slate-400">{inn.inning || `${i + 1} Inns`}</span>
-                <strong className="font-mono text-white">
+                <strong className="shrink-0 font-mono tabular-nums text-white">
                   {inn.runs}/{inn.wickets}
+                  {inn.overs ? <span className="ml-1 font-normal text-slate-400">({inn.overs})</span> : null}
                 </strong>
               </div>
             ))}
+          </div>
+        )}
+        {isTest && testSituation && (
+          <div className="mt-1 rounded-lg bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-300">
+            {testSituation}
           </div>
         )}
       </div>
@@ -184,7 +224,7 @@ function HubMatchCard({ match, category }) {
       </div>
     </article>
   );
-}
+});
 
 export default function CricketHubPage() {
   const { category: rawCategory } = useParams();
@@ -196,6 +236,7 @@ export default function CricketHubPage() {
     ? searchParams.get('section')
     : 'matches';
   const [section, setSectionState] = useState(initialSection);
+  const isWorldCupView = category === 't20';
   const [status, setStatus] = useState('');
   const [season, setSeason] = useState(category === 'ipl' ? '2027' : '');
   const [team, setTeam] = useState('');
@@ -243,7 +284,11 @@ export default function CricketHubPage() {
   }, []);
 
   const loadCategory = useCallback(async () => {
-    if (!['ipl', 't20', 'test'].includes(category)) return;
+    if (!['ipl', 'test'].includes(category)) {
+      setLoading(false);
+      setError('');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -274,6 +319,76 @@ export default function CricketHubPage() {
   useEffect(() => {
     loadCategory();
   }, [loadCategory]);
+
+  // Smooth incremental real-time updates for Men's T20 & Test matches via existing plain WS
+  // Updates ONLY the affected fixture card in place (no loading spinner, no full array churn!)
+  useEffect(() => {
+    if (category !== 't20' && category !== 'test') return undefined;
+    const wsUrl = WS_BASE.replace(/^http/, 'ws').replace(/\/$/, '') + `/ws?matchId=hub-${category}`;
+    let socket = null;
+    let closed = false;
+    let reconnectTimer = null;
+    let syncTimer = null;
+    let attempt = 0;
+
+    const connect = () => {
+      if (closed) return;
+      try {
+        socket = new WebSocket(wsUrl);
+        socket.onopen = () => {
+          attempt = 0;
+        };
+        socket.onmessage = (event) => {
+          if (closed) return;
+          let msg;
+          try {
+            msg = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          if (msg?.type === 'fixture_update' && msg.fixtureId) {
+            // Never allow Women's records into Men's T20 / Test view via WS either
+            if (String(msg.gender || 'MEN').toUpperCase() !== 'MEN') return;
+            if (/\bwomen'?s?\b/i.test(String(msg.competitionName || ''))) return;
+            setData((prev) => {
+              if (!prev || !Array.isArray(prev.matches)) return prev;
+              const idx = prev.matches.findIndex((m) => m.fixtureId === msg.fixtureId);
+              if (idx < 0) return prev;
+              const updatedMatches = [...prev.matches];
+              updatedMatches[idx] = { ...updatedMatches[idx], ...msg };
+              return { ...prev, matches: updatedMatches };
+            });
+          } else if (msg?.type === 'fixtures_synced' && !syncTimer) {
+            syncTimer = setTimeout(() => {
+              syncTimer = null;
+              if (!closed) loadCategory();
+            }, 500);
+          }
+        };
+        socket.onclose = () => {
+          if (closed) return;
+          const delay = Math.min(1000 * Math.pow(2, attempt), 10000);
+          attempt += 1;
+          reconnectTimer = setTimeout(connect, delay);
+        };
+      } catch {
+        // Optional when WS unavailable
+      }
+    };
+
+    connect();
+
+    return () => {
+      closed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (syncTimer) clearTimeout(syncTimer);
+      try {
+        socket?.close();
+      } catch {
+        // Ignore
+      }
+    };
+  }, [category, loadCategory]);
 
   if (!['ipl', 't20', 'test'].includes(category)) {
     return <Navigate to="/cricket/ipl" replace />;
@@ -312,7 +427,7 @@ export default function CricketHubPage() {
               CRICKET HUB
             </h1>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-300 sm:text-sm">
-              Strictly separated views for IPL franchises, International T20I nations, and Test Cricket.
+              Strictly separated views for IPL franchises, Men&apos;s T20 World Cup, and Test Cricket.
               Verified schedules, squads, and results only — zero invented matches or stats.
             </p>
           </div>
@@ -339,7 +454,7 @@ export default function CricketHubPage() {
             <button
               key={id}
               type="button"
-              onClick={() => navigate(`/cricket/${id}?section=${section}`)}
+              onClick={() => navigate(id === 't20' ? '/cricket/t20' : `/cricket/${id}?section=${section}`)}
               aria-current={active ? 'page' : undefined}
               className={`flex items-center justify-between gap-3 rounded-2xl border p-4 text-left transition-all ${
                 active
@@ -360,17 +475,26 @@ export default function CricketHubPage() {
                   <div className="truncate text-[11px] text-slate-400">{subtitle}</div>
                 </div>
               </div>
-              {catSum && (
+              {id === 't20' ? (
                 <div className="shrink-0 text-right text-[10px] font-semibold text-slate-300">
-                  <div>{catSum.teams} teams</div>
-                  <div>{catSum.matches} matches</div>
+                  <div>12 teams</div>
+                  <div>54 matches</div>
                 </div>
-              )}
+              ) : catSum ? (
+                <div className="shrink-0 text-right text-[10px] font-semibold text-slate-300">
+                  <div>{catSum.teams ?? '—'} teams</div>
+                  <div>{catSum.matches ?? '—'} matches</div>
+                </div>
+              ) : null}
             </button>
           );
         })}
       </nav>
 
+      {isWorldCupView ? (
+        <WorldCup2027Page />
+      ) : (
+        <>
       {/* Sub-tabs: Live/Matches | Teams | Players */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2" role="tablist" aria-label={`${activeMeta.label} sections`}>
@@ -593,14 +717,96 @@ export default function CricketHubPage() {
             loadCategory();
           }}
         />
+      ) : category === 'test' && section === 'matches' ? (
+        <TestLiveAndSeries />
       ) : error ? null : section === 'matches' ? (
-        data?.matches?.length ? (
+        <div className="space-y-4">
+          {category === 't20' && data?.featuredMatch && (
+            <article className="card space-y-4 border-live-bright/30 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-live-glow">
+                    {data.featuredMatch.series}
+                  </div>
+                  <h2 className="mt-0.5 text-lg font-black text-white">
+                    {data.featuredMatch.title}
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    {data.featuredMatch.venue} • {data.featuredMatch.startTimeDisplay}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 text-[10px] font-black uppercase ${
+                    data.featuredMatch.tossCompleted &&
+                    data.featuredMatch.confirmedPlayingXI?.teamA?.length === 11 &&
+                    data.featuredMatch.confirmedPlayingXI?.teamB?.length === 11
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-amber-500/20 text-amber-300'
+                  }`}
+                >
+                  {data.featuredMatch.tossCompleted &&
+                  data.featuredMatch.confirmedPlayingXI?.teamA?.length === 11 &&
+                  data.featuredMatch.confirmedPlayingXI?.teamB?.length === 11
+                    ? 'Confirmed Playing XI'
+                    : data.featuredMatch.label || 'Squad / Pre-Toss'}
+                </span>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                {[
+                  {
+                    side: data.featuredMatch.teamA,
+                    xi: data.featuredMatch.confirmedPlayingXI?.teamA || [],
+                  },
+                  {
+                    side: data.featuredMatch.teamB,
+                    xi: data.featuredMatch.confirmedPlayingXI?.teamB || [],
+                  },
+                ].map(({ side, xi }) => {
+                  const isConfirmed = data.featuredMatch.tossCompleted && xi.length === 11;
+                  const list = isConfirmed ? xi : side.squad || [];
+                  return (
+                    <div
+                      key={side.teamId}
+                      className="rounded-xl border border-navy-700/70 bg-navy-950/60 p-3.5"
+                    >
+                      <div className="mb-2 flex items-center justify-between">
+                        <Link
+                          to={`/teams/${side.teamId}`}
+                          className="text-sm font-black text-white hover:underline"
+                        >
+                          {side.name} ({side.shortName})
+                        </Link>
+                        <span className="text-[10px] font-bold uppercase text-slate-400">
+                          {isConfirmed ? 'Playing XI (11)' : `Squad (${list.length})`}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {list.map((pl) => (
+                          <Link
+                            key={pl.playerId}
+                            to={`/players/${encodeURIComponent(pl.playerId)}`}
+                            className="rounded-lg border border-navy-700 bg-navy-900 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-live-bright/50 hover:text-white"
+                          >
+                            {pl.name}
+                            {pl.isCaptain && <span className="ml-1 font-black text-amber-300">(C)</span>}
+                            {pl.isWicketkeeper && <span className="ml-1 font-black text-sky-300">(WK)</span>}
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </article>
+          )}
+          {data?.matches?.length ? (
           <div className="grid gap-4 md:grid-cols-2">
             {data.matches.map((m) => (
               <HubMatchCard key={m.fixtureId} match={m} category={category} />
             ))}
           </div>
-        ) : (
+          ) : (
           <EmptyState
             icon={CalendarDays}
             title={hasFilters ? 'No Matches Match Filters' : data?.schedule?.message || 'Not yet announced.'}
@@ -627,7 +833,8 @@ export default function CricketHubPage() {
               ) : null
             }
           />
-        )
+          )}
+        </div>
       ) : section === 'teams' ? (
         data?.teams?.length ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -767,6 +974,8 @@ export default function CricketHubPage() {
             ) : null
           }
         />
+      )}
+        </>
       )}
     </div>
   );

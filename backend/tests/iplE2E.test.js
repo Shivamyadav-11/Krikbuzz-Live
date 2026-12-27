@@ -158,9 +158,28 @@ test('E2E Acceptance: real timer + real ws automatically runs M1 -> completes ->
   assert.equal(ovRes.status, 200);
   const ov = ovRes.body;
 
-  // All 70 league fixtures stay visible in calendar/schedule
+  // All 70 league fixtures stay visible in strictly ordered day-wise schedule
   const fxRes = await request(baseUrl).get('/api/ipl-sim/fixtures').query({ stage: 'league' });
   assert.equal(fxRes.body.fixtures.length, 70);
+  for (let i = 1; i < fxRes.body.fixtures.length; i += 1) {
+    const prevT = new Date(fxRes.body.fixtures[i - 1].scheduledAt).getTime();
+    const currT = new Date(fxRes.body.fixtures[i].scheduledAt).getTime();
+    assert.ok(currT >= prevT, 'Fixtures must be sorted in non-decreasing scheduledAt order');
+    if (currT === prevT) {
+      assert.ok(
+        fxRes.body.fixtures[i].matchNumber > fxRes.body.fixtures[i - 1].matchNumber,
+        'Same-day fixtures must preserve ascending matchNumber order'
+      );
+    }
+  }
+  const uniqueDays = new Set(fxRes.body.fixtures.map((f) => String(f.scheduledAt).slice(0, 10)));
+  assert.ok(uniqueDays.size >= 10, `Schedule must span multiple days (got ${uniqueDays.size})`);
+  // Confirm Match 1 ran immediately despite having a future scheduledAt calendar date
+  const m1FxCheck = fxRes.body.fixtures.find((f) => f.matchId === 'ipl2027-sim-m01');
+  assert.ok(
+    new Date(m1FxCheck.scheduledAt).getTime() > Date.now(),
+    'Match 1 scheduledAt is in the future, proving scheduler did not wait for calendar date'
+  );
 
   const m1Fx = fxRes.body.fixtures.find((f) => f.matchId === 'ipl2027-sim-m01');
   const m2Fx = fxRes.body.fixtures.find((f) => f.matchId === 'ipl2027-sim-m02');
@@ -173,6 +192,11 @@ test('E2E Acceptance: real timer + real ws automatically runs M1 -> completes ->
 
   // Verify ball-by-ball integrity for M1
   const m1Balls = await Ball.find({ matchId: 'ipl2027-sim-m01' }).sort({ seq: 1 }).lean();
+  const demoNames = new Set(['Aarav Sharma', 'Rohan Kulkarni', 'Sameer Rao', 'Aditya Kamath']);
+  const m1Batsmen = new Set(m1Balls.map((b) => b.batsman));
+  for (const dn of demoNames) {
+    assert.ok(!m1Batsmen.has(dn), `IPL Match 1 must NOT use generic demo player ${dn}`);
+  }
   const m1Seqs = m1Balls.map((b) => b.seq);
   assert.equal(new Set(m1Seqs).size, m1Seqs.length, 'Zero duplicate seqs in M1');
   const inn1Sum = m1Balls.filter((b) => b.innings === 1).reduce((s, b) => s + getTotalBallRuns(b), 0);

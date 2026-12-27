@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AlertCircle, Lock, LogIn, Mail } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import KrikbuzzLogo from '../components/KrikbuzzLogo';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -39,11 +40,9 @@ export default function LoginPage() {
   return (
     <div className="mx-auto max-w-md py-8">
       <div className="card p-6 sm:p-8">
-        <div className="text-center">
-          <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-live-bright/40 bg-live-bright/10 text-live-glow">
-            <LogIn className="h-6 w-6" />
-          </div>
-          <h1 className="mt-4 text-2xl font-black text-white">Welcome Back</h1>
+        <div className="flex flex-col items-center text-center">
+          <KrikbuzzLogo variant="full" showSubtitle />
+          <h1 className="mt-5 text-2xl font-black text-white">Welcome Back</h1>
           <p className="mt-1 text-xs text-slate-400">
             Sign in to predict overs, chat live, and climb the leaderboard.
           </p>

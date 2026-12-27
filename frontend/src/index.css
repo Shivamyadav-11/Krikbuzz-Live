@@ -42,7 +42,7 @@ html.light {
   select:focus-visible,
   textarea:focus-visible,
   [tabindex]:focus-visible {
-    outline: 2px solid #34d399;
+    outline: 2px solid #059669;
     outline-offset: 2px;
     border-radius: 0.5rem;
   }
@@ -66,41 +66,153 @@ html.light {
     border-radius: 9999px;
   }
 
-  /* Clean light-mode overrides preserving high contrast (WCAG AA+) */
+  /* =====================================================================
+     Bright Mode (Light Theme) root-cause overrides — WCAG AA+ contrast
+     Dark Mode remains 100% untouched.
+     ===================================================================== */
+  html.light {
+    color-scheme: light;
+  }
+
+  html.light * {
+    scrollbar-color: #94a3b8 #e2e8f0;
+  }
+  html.light *::-webkit-scrollbar-track {
+    background: #e2e8f0;
+  }
+  html.light *::-webkit-scrollbar-thumb {
+    background: #94a3b8;
+  }
+
   html.light body,
   html.light .bg-navy-950,
   html.light .bg-navy-950\/95 {
     background-color: #f1f5f9 !important;
     color: #0f172a;
   }
+
   html.light header,
   html.light footer,
   html.light nav[aria-label="Mobile bottom navigation"] {
-    background-color: rgba(255, 255, 255, 0.96) !important;
+    background-color: rgba(255, 255, 255, 0.97) !important;
     border-color: #cbd5e1 !important;
+    color: #0f172a !important;
   }
+
   html.light .card,
   html.light .card-hover {
     background-color: #ffffff !important;
     background-image: none !important;
     border-color: #cbd5e1 !important;
-    box-shadow: 0 2px 14px -6px rgba(15, 23, 42, 0.14);
+    box-shadow: 0 2px 14px -6px rgba(15, 23, 42, 0.12);
+    color: #0f172a;
   }
+
+  html.light .card-hover:hover {
+    background-color: #f8fafc !important;
+    border-color: #059669 !important;
+  }
+
   html.light .scoreboard-surface {
     background-color: #ffffff !important;
     background-image: linear-gradient(135deg, #ffffff 0%, #f8fafc 58%, #ecfdf5 100%) !important;
     border-color: #cbd5e1 !important;
-    box-shadow: 0 6px 24px -10px rgba(15, 23, 42, 0.16) !important;
+    box-shadow: 0 6px 24px -10px rgba(15, 23, 42, 0.14) !important;
   }
-  html.light .logo-badge {
-    background-color: #ecfdf5 !important;
-    background-image: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%) !important;
-    border-color: #10b981 !important;
-  }
+
   html.light .bg-gradient-to-br.from-navy-900,
   html.light .bg-gradient-to-br.from-navy-800 {
     background-image: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%) !important;
   }
+
+  /* Complete navy surface mapping (including all Tailwind opacity modifiers) */
+  html.light .bg-navy-950\/20,
+  html.light .bg-navy-950\/30,
+  html.light .bg-navy-950\/40,
+  html.light .bg-navy-950\/45,
+  html.light .bg-navy-950\/50,
+  html.light .bg-navy-950\/55,
+  html.light .bg-navy-950\/60,
+  html.light .bg-navy-950\/70,
+  html.light .bg-navy-950\/75,
+  html.light .bg-navy-950\/80,
+  html.light .bg-navy-950\/90,
+  html.light .bg-navy-900,
+  html.light .bg-navy-900\/70,
+  html.light .bg-navy-900\/90,
+  html.light .bg-navy-900\/95,
+  html.light .bg-navy-900\/98 {
+    background-color: #f8fafc !important;
+  }
+
+  html.light .bg-navy-800,
+  html.light .bg-navy-800\/35,
+  html.light .bg-navy-800\/70,
+  html.light .bg-navy-800\/80,
+  html.light .bg-navy-800\/95,
+  html.light .bg-navy-700,
+  html.light .bg-navy-700\/80 {
+    background-color: #e2e8f0 !important;
+  }
+
+  /* Hover surface overrides — prevent dark black hover flash in Bright Mode */
+  html.light .hover\:bg-navy-800:hover,
+  html.light .hover\:bg-navy-800\/40:hover,
+  html.light .hover\:bg-navy-800\/45:hover,
+  html.light .hover\:bg-navy-800\/50:hover,
+  html.light .hover\:bg-navy-800\/80:hover,
+  html.light .hover\:bg-navy-700:hover {
+    background-color: #e2e8f0 !important;
+  }
+
+  /* Status & semantic soft backgrounds */
+  html.light .bg-amber-400\/20,
+  html.light .bg-amber-500\/5,
+  html.light .bg-amber-500\/10,
+  html.light .bg-amber-500\/15,
+  html.light .bg-amber-500\/20 {
+    background-color: #fef3c7 !important;
+  }
+
+  html.light .bg-orange-400\/20 {
+    background-color: #ffedd5 !important;
+  }
+
+  html.light .bg-sky-500\/10,
+  html.light .bg-sky-500\/15,
+  html.light .bg-sky-500\/20 {
+    background-color: #e0f2fe !important;
+  }
+
+  html.light .bg-rose-500\/10,
+  html.light .bg-rose-500\/15,
+  html.light .bg-rose-500\/20,
+  html.light .bg-rose-500\/25 {
+    background-color: #ffe4e6 !important;
+  }
+
+  html.light .bg-live-bright\/5,
+  html.light .bg-live-bright\/10,
+  html.light .bg-live-bright\/15,
+  html.light .bg-live-bright\/20,
+  html.light .bg-emerald-500\/5,
+  html.light .bg-emerald-500\/10,
+  html.light .bg-emerald-500\/15,
+  html.light .bg-emerald-500\/20 {
+    background-color: #d1fae5 !important;
+  }
+
+  html.light .bg-purple-500\/15 {
+    background-color: #f3e8ff !important;
+  }
+
+  html.light .bg-slate-300\/20,
+  html.light .bg-slate-600\/25,
+  html.light .bg-slate-600\/30 {
+    background-color: #e2e8f0 !important;
+  }
+
+  /* Complete readable text mapping */
   html.light .text-white {
     color: #0f172a !important;
   }
@@ -110,75 +222,156 @@ html.light {
   }
   html.light .text-slate-300,
   html.light .text-slate-400,
-  html.light .text-slate-500 {
+  html.light .text-slate-500,
+  html.light .text-navy-500 {
     color: #475569 !important;
   }
   html.light .text-live-glow,
+  html.light .text-live-bright,
   html.light .text-emerald-300 {
     color: #047857 !important;
   }
   html.light .text-amber-200,
-  html.light .text-amber-300 {
+  html.light .text-amber-200\/80,
+  html.light .text-amber-200\/90,
+  html.light .text-amber-300,
+  html.light .text-amber-300\/80 {
     color: #92400e !important;
   }
+  html.light .text-orange-300 {
+    color: #9a3412 !important;
+  }
+  html.light .text-sky-200,
   html.light .text-sky-300,
   html.light .text-sky-400 {
     color: #0369a1 !important;
   }
   html.light .text-rose-200,
-  html.light .text-rose-300 {
+  html.light .text-rose-300,
+  html.light .text-rose-400 {
     color: #9f1239 !important;
   }
-  html.light .bg-navy-900,
-  html.light .bg-navy-900\/90,
-  html.light .bg-navy-900\/95,
-  html.light .bg-navy-900\/98,
-  html.light .bg-navy-950\/70,
-  html.light .bg-navy-950\/60,
-  html.light .bg-navy-950\/80,
-  html.light .bg-navy-950\/90 {
-    background-color: #f8fafc !important;
+  html.light .text-purple-300 {
+    color: #6b21a8 !important;
   }
-  html.light .bg-navy-800,
-  html.light .bg-navy-800\/70,
-  html.light .bg-navy-800\/95,
-  html.light .bg-navy-800\/35 {
-    background-color: #e2e8f0 !important;
+
+  /* Hover text overrides — never flip text to white on light background */
+  html.light .hover\:text-white:hover {
+    color: #0f172a !important;
   }
-  html.light .bg-amber-500\/10,
-  html.light .bg-amber-500\/15,
-  html.light .bg-amber-500\/20 {
-    background-color: #fef3c7 !important;
+  html.light .hover\:text-live-glow:hover {
+    color: #047857 !important;
   }
-  html.light .bg-sky-500\/10,
-  html.light .bg-sky-500\/15 {
-    background-color: #e0f2fe !important;
+  html.light .hover\:text-amber-200:hover {
+    color: #78350f !important;
   }
-  html.light .bg-rose-500\/10,
-  html.light .bg-rose-500\/15 {
-    background-color: #ffe4e6 !important;
+
+  /* Keep white text crisp INSIDE solid dark/colored badges, pills & buttons */
+  html.light .bg-rose-500.text-white,
+  html.light .bg-emerald-600.text-white,
+  html.light .bg-sky-600.text-white,
+  html.light .bg-live.text-white,
+  html.light [style*="background-color"].text-white,
+  html.light [style*="backgroundColor"].text-white {
+    color: #ffffff !important;
   }
-  html.light .bg-live-bright\/10,
-  html.light .bg-live-bright\/15,
-  html.light .bg-live-bright\/20 {
-    background-color: #d1fae5 !important;
-  }
-  html.light .border-navy-700,
-  html.light .border-navy-700\/80,
-  html.light .border-navy-800,
+
+  /* Borders, rings & table dividers */
+  html.light .border-navy-500,
   html.light .border-navy-600,
   html.light .border-navy-600\/60,
   html.light .border-navy-600\/80,
+  html.light .border-navy-700,
+  html.light .border-navy-700\/70,
+  html.light .border-navy-700\/80,
+  html.light .border-navy-700\/90,
+  html.light .border-navy-800,
+  html.light .border-navy-800\/80,
   html.light .ring-navy-700,
-  html.light .divide-navy-800 > :not([hidden]) ~ :not([hidden]) {
+  html.light .divide-navy-800 > :not([hidden]) ~ :not([hidden]),
+  html.light .divide-navy-800\/70 > :not([hidden]) ~ :not([hidden]),
+  html.light .divide-navy-800\/80 > :not([hidden]) ~ :not([hidden]) {
     border-color: #cbd5e1 !important;
     --tw-ring-color: #cbd5e1 !important;
   }
-  html.light .input-field {
+
+  html.light .hover\:border-navy-500:hover,
+  html.light .hover\:border-navy-600:hover {
+    border-color: #64748b !important;
+  }
+
+  html.light .border-emerald-400\/30,
+  html.light .border-emerald-400\/35,
+  html.light .border-emerald-400\/40,
+  html.light .border-emerald-400\/50,
+  html.light .border-live-bright\/25,
+  html.light .border-live-bright\/30,
+  html.light .border-live-bright\/40,
+  html.light .border-live-bright\/50 {
+    border-color: #34d399 !important;
+  }
+
+  html.light .border-amber-400\/25,
+  html.light .border-amber-400\/30,
+  html.light .border-amber-400\/40,
+  html.light .border-amber-400\/50 {
+    border-color: #f59e0b !important;
+  }
+
+  html.light .border-sky-400\/25,
+  html.light .border-sky-400\/30,
+  html.light .border-sky-400\/35,
+  html.light .border-sky-400\/40,
+  html.light .border-sky-400\/50 {
+    border-color: #38bdf8 !important;
+  }
+
+  html.light .border-rose-400\/40,
+  html.light .border-rose-500\/40 {
+    border-color: #fb7185 !important;
+  }
+
+  html.light .border-slate-500\/40 {
+    border-color: #94a3b8 !important;
+  }
+
+  /* Forms, inputs, placeholders & native dropdown options */
+  html.light .input-field,
+  html.light input,
+  html.light select,
+  html.light textarea {
+    color-scheme: light;
+  }
+
+  html.light .input-field,
+  html.light select.input-field,
+  html.light textarea.input-field {
     background-color: #ffffff !important;
     color: #0f172a !important;
     border-color: #94a3b8 !important;
   }
+
+  html.light input::placeholder,
+  html.light textarea::placeholder {
+    color: #64748b !important;
+    opacity: 1;
+  }
+
+  html.light select option {
+    background-color: #ffffff;
+    color: #0f172a;
+  }
+
+  /* Buttons & Tabs */
+  html.light .btn-primary {
+    background-color: #059669 !important;
+    color: #ffffff !important;
+  }
+  html.light .btn-primary:hover {
+    background-color: #047857 !important;
+    color: #ffffff !important;
+  }
+
   html.light .btn-secondary {
     background-color: #f8fafc !important;
     color: #0f172a !important;
@@ -186,7 +379,39 @@ html.light {
   }
   html.light .btn-secondary:hover {
     background-color: #e2e8f0 !important;
+    color: #0f172a !important;
   }
+
+  html.light .btn-danger {
+    background-color: #ffe4e6 !important;
+    color: #9f1239 !important;
+    border-color: #fda4af !important;
+  }
+  html.light .btn-danger:hover {
+    background-color: #fecdd3 !important;
+  }
+
+  html.light .tab-pill-active {
+    background-color: #059669 !important;
+    color: #ffffff !important;
+  }
+
+  html.light .tab-pill-idle {
+    background-color: #ffffff !important;
+    color: #1e293b !important;
+    border-color: #cbd5e1 !important;
+  }
+  html.light .tab-pill-idle:hover {
+    background-color: #e2e8f0 !important;
+    color: #0f172a !important;
+    border-color: #94a3b8 !important;
+  }
+
+  html.light .bg-live-bright.text-navy-950 {
+    background-color: #059669 !important;
+    color: #ffffff !important;
+  }
+
   html.light .skeleton-bar {
     background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
     background-size: 200% 100%;

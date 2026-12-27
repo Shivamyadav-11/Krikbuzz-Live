@@ -25,6 +25,7 @@ export default function App() {
         <Route path="/" element={<HomePage />} />
         <Route path="/cricket" element={<Navigate to="/cricket/ipl" replace />} />
         <Route path="/cricket/:category" element={<CricketHubPage />} />
+        <Route path="/world-cup" element={<Navigate to="/cricket/t20" replace />} />
         <Route path="/ipl-simulation" element={<Navigate to="/cricket/ipl" replace />} />
         <Route path="/fixtures" element={<FixturesPage />} />
         <Route path="/teams" element={<TeamsPage />} />

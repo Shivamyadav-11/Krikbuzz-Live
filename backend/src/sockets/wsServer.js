@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { URL } = require('url');
 const { WebSocketServer, WebSocket } = require('ws');
 const Ball = require('../models/Ball');
+const { getModelsForMatchId } = require('../services/iplSimDb');
 const { getRedisClient, createRedisDuplicate } = require('../config/redis');
 
 const MATCH_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -188,8 +189,9 @@ function createWSHub({
     let lastSentSeq = safeSince;
 
     try {
+      const { Ball: TargetBall } = getModelsForMatchId(matchId);
       while (ws.readyState === WebSocket.OPEN) {
-        const batch = await Ball.find({
+        const batch = await TargetBall.find({
           matchId,
           seq: { $gt: cursor },
         })
@@ -419,6 +421,14 @@ function createWSHub({
       if (!type) return;
       emitEvent('ipl-2027-sim', type, payload);
     },
+    broadcastCwcEvent: (type, payload = {}) => {
+      if (!type) return;
+      emitEvent('cwc-2027-sim', type, payload);
+    },
+    broadcastTestEvent: (type, payload = {}) => {
+      if (!type) return;
+      emitEvent('test-2027-sim', type, payload);
+    },
   };
 }
 
@@ -440,5 +450,7 @@ module.exports = {
   broadcastFixtureUpdate: defaultHub.broadcastFixtureUpdate,
   broadcastFixturesSynced: defaultHub.broadcastFixturesSynced,
   broadcastTournamentEvent: defaultHub.broadcastTournamentEvent,
+  broadcastCwcEvent: defaultHub.broadcastCwcEvent,
+  broadcastTestEvent: defaultHub.broadcastTestEvent,
   closeWebSocketServer: defaultHub.close,
 };

@@ -1,8 +1,12 @@
+import { memo, useMemo } from 'react';
 import { Sparkles } from 'lucide-react';
 import { formatOverBall, formatTimeWithSeconds, getBallBadge } from '../utils/format';
 
-export default function CommentaryFeed({ balls = [], maxItems = 40 }) {
-  const displayBalls = [...balls].sort((a, b) => b.seq - a.seq).slice(0, maxItems);
+function CommentaryFeed({ balls = [], maxItems = 40 }) {
+  const displayBalls = useMemo(
+    () => [...balls].sort((a, b) => b.seq - a.seq).slice(0, maxItems),
+    [balls, maxItems]
+  );
 
   if (displayBalls.length === 0) {
     return (
@@ -21,14 +25,14 @@ export default function CommentaryFeed({ balls = [], maxItems = 40 }) {
         </h2>
         <span className="text-xs text-slate-400">{balls.length} deliveries</span>
       </div>
-      <div className="max-h-[540px] divide-y divide-navy-800 overflow-y-auto">
+      <div className="max-h-[540px] divide-y divide-navy-800 overflow-y-auto" style={{ overflowAnchor: 'auto' }}>
         {displayBalls.map((ball) => {
           const badge = getBallBadge(ball);
           const isHighlight = ball.wickets > 0 || ball.runs === 4 || ball.runs === 6;
           return (
             <article
               key={`${ball.matchId}-${ball.seq}`}
-              className={`animate-slide-up flex items-start gap-3.5 px-5 py-3.5 transition-colors hover:bg-navy-800/50 ${
+              className={`flex items-start gap-3.5 px-5 py-3.5 transition-colors hover:bg-navy-800/50 ${
                 isHighlight ? 'bg-navy-800/35' : ''
               }`}
             >
@@ -69,3 +73,5 @@ export default function CommentaryFeed({ balls = [], maxItems = 40 }) {
     </div>
   );
 }
+
+export default memo(CommentaryFeed);

@@ -52,9 +52,7 @@ const env = {
   simulatorIntervalMs: Math.max(1000, Number(process.env.SIMULATOR_INTERVAL_MS) || 3000),
   iplSimAutoStart: process.env.IPL_SIM_AUTO_START !== 'false',
   iplSimIntervalMs: Math.max(200, Number(process.env.IPL_SIM_INTERVAL_MS) || 3000),
-  iplSimMongoUri:
-    process.env.IPL_SIM_MONGODB_URI ||
-    (!isProduction ? 'mongodb://127.0.0.1:27017/krikbuzz_live_sim' : ''),
+  iplSimMongoUri: process.env.IPL_SIM_MONGODB_URI || '',
   adminName: process.env.ADMIN_NAME || 'Match Admin',
   adminEmail: process.env.ADMIN_EMAIL || 'admin@krikbuzz.live',
   adminPassword: process.env.ADMIN_PASSWORD || '',

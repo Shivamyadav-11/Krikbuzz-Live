@@ -1,7 +1,7 @@
 const os = require('os');
 const env = require('../config/env');
 const {
-  connectIplSimDb,
+  ensureSimDbConnected: ensureSharedOrSimDb,
   getSimModels,
   getSimDatabaseTargetInfo,
   validateSimDbTarget,
@@ -61,7 +61,9 @@ class IplTournamentService {
     this.lockManager = new SyncLockManager();
     this.timer = null;
     this.stepping = false;
+    this.starting = false;
     this.lock = null;
+    this.lastLockRenewAt = 0;
     this.lastMatchSeq = 0;
     this.lastBallTimestamp = null;
     this.lastError = null;
@@ -78,8 +80,8 @@ class IplTournamentService {
       const info = this.getDatabaseTargetInfo();
       const msg =
         info.isAtlas
-          ? 'Safety block: Refusing to run IPL simulation writes against MongoDB Atlas. Configure IPL_SIM_MONGODB_URI=mongodb://127.0.0.1:27017/krikbuzz_live_sim.'
-          : `Safety block: Refusing to run IPL simulation writes against "${info.db || 'unknown'}". Use an isolated database such as krikbuzz_live_sim.`;
+          ? 'Safety block: Shared MongoDB Atlas connection is unavailable for IPL simulation writes in this environment.'
+          : `Safety block: MongoDB connection "${info.db || 'unknown'}" is not ready or not allowed for IPL simulation writes.`;
       this.safetyBlocked = true;
       this.lastError = msg;
       throw new Error(msg);
@@ -89,17 +91,9 @@ class IplTournamentService {
   }
 
   async ensureSimDbConnected() {
-    const existing = getSimModels();
-    if (existing) {
-      this.safetyBlocked = false;
-      return existing;
-    }
-    if (env.iplSimMongoUri) {
-      const connected = await connectIplSimDb(env.iplSimMongoUri);
-      this.safetyBlocked = false;
-      return connected;
-    }
-    return this.getDbModels();
+    const connected = await ensureSharedOrSimDb({ simUri: env.iplSimMongoUri });
+    this.safetyBlocked = false;
+    return connected;
   }
 
   assertSafeDatabaseTarget(uriOverride = null) {
@@ -286,11 +280,15 @@ class IplTournamentService {
     const lineupA = buildLineupFromVerifiedSquad(franchiseA);
     const lineupB = buildLineupFromVerifiedSquad(franchiseB);
 
-    const { Match, Ball } = this.getDbModels();
-    await Match.deleteOne({ matchId: fx.matchId });
-    await Ball.deleteMany({ matchId: fx.matchId });
+    const { Match } = this.getDbModels();
+    const existingMatch = await Match.findOne({ matchId: fx.matchId }).lean();
+    if (existingMatch) {
+      return existingMatch;
+    }
 
-    const matchDoc = await Match.create({
+    let matchDoc;
+    try {
+      matchDoc = await Match.create({
       matchId: fx.matchId,
       cycle: 1,
       title: `${fx.teamA.name} vs ${fx.teamB.name}`,
@@ -337,7 +335,14 @@ class IplTournamentService {
           teamB: lineupB,
         },
       },
-    });
+      });
+    } catch (err) {
+      if (err && err.code === 11000) {
+        const dup = await Match.findOne({ matchId: fx.matchId }).lean();
+        if (dup) return dup;
+      }
+      throw err;
+    }
     return matchDoc.toObject();
   }
 
@@ -726,6 +731,7 @@ class IplTournamentService {
     if (this.stepping) return null;
     this.stepping = true;
     try {
+      if (!(await this.ensureRunnerLockStillHeld())) return null;
       let meta = await this.ensureInitialized();
       if (meta.tournamentStatus === 'COMPLETED') {
         this.stopTimer();
@@ -777,7 +783,12 @@ class IplTournamentService {
           return { status: 'ALREADY_CLAIMED', message: 'Another runner already claimed the next match.' };
         }
 
-        await this.createLiveMatchRecord(activeFx, meta.maxOvers || 20);
+        try {
+          await this.createLiveMatchRecord(activeFx, meta.maxOvers || 20);
+        } catch (createErr) {
+          await Match.updateOne({ matchId: STATE_DOC_ID }, { $set: { 'metadata.activeMatchId': null } });
+          throw createErr;
+        }
         const loc = this.findFixture(meta, activeFx.matchId);
         const nextFxs = [...(meta.fixtures || [])];
         const nextPos = [...(meta.playoffs || [])];
@@ -806,7 +817,10 @@ class IplTournamentService {
       const { Match, Ball } = this.getDbModels();
       const matchId = meta.activeMatchId;
       const matchDoc = await Match.findOne({ matchId }).lean();
-      if (!matchDoc) return null;
+      if (!matchDoc) {
+        await this.saveState({ activeMatchId: null });
+        return null;
+      }
 
       const allBalls = await Ball.find({ matchId }).sort({ seq: 1 }).lean();
       const ctx = deriveNextDeliveryContext(matchDoc, allBalls);
@@ -1013,61 +1027,115 @@ class IplTournamentService {
     }
   }
 
-  async startTournament({ ballIntervalMs, maxOvers, allowFutureOverride, autoProgress, minIntervalMs = 200 } = {}) {
-    await this.ensureSimDbConnected();
-    this.assertSafeDatabaseTarget();
-    if (process.env.NODE_ENV === 'production' && process.env.IPL_SIM_ALLOW_PROD !== 'true') {
-      return {
-        status: 'BLOCKED_IN_PROD',
-        message: 'Set IPL_SIM_ALLOW_PROD=true explicitly after verifying target database to run simulation in production.',
-      };
+  async releaseLock() {
+    const activeLock = this.lock;
+    this.lock = null;
+    this.lastLockRenewAt = 0;
+    if (activeLock) {
+      await this.lockManager.release('krikbuzz:lock:ipl2027-sim:runner', activeLock.token, activeLock.backend);
     }
-    if (this.timer) {
+  }
+
+  async stopAndReleaseLock() {
+    this.stopTimer();
+    await this.releaseLock();
+  }
+
+  async ensureRunnerLockStillHeld() {
+    if (!this.lock) return true;
+    const now = Date.now();
+    if (now - this.lastLockRenewAt < 15000) return true;
+    const ok = await this.lockManager.renew(
+      'krikbuzz:lock:ipl2027-sim:runner',
+      this.lock.token,
+      60000,
+      this.lock.backend
+    );
+    if (!ok) {
+      console.warn('[IPL-SIM] Lost runner lock; stopping local timer.');
+      this.stopTimer();
+      this.lock = null;
+      this.lastLockRenewAt = 0;
+      return false;
+    }
+    this.lastLockRenewAt = now;
+    return true;
+  }
+
+  async startTournament({ ballIntervalMs, maxOvers, allowFutureOverride, autoProgress, minIntervalMs = 200 } = {}) {
+    if (this.starting || this.timer) {
       return { status: 'ALREADY_RUNNING', message: 'Tournament simulation is already running.' };
     }
-    const lock = await this.lockManager.acquire('krikbuzz:lock:ipl2027-sim:runner', 60000);
-    if (!lock.acquired) {
-      return { status: 'SKIPPED', reason: 'Another backend instance is already running the IPL simulation.' };
-    }
-    this.lock = lock;
+    this.starting = true;
+    let acquiredLock = null;
+    try {
+      await this.ensureSimDbConnected();
+      this.assertSafeDatabaseTarget();
+      if (process.env.NODE_ENV === 'production' && process.env.IPL_SIM_ALLOW_PROD === 'false') {
+        return {
+          status: 'BLOCKED_IN_PROD',
+          message: 'IPL simulation is disabled in production (IPL_SIM_ALLOW_PROD=false).',
+        };
+      }
+      if (this.timer) {
+        return { status: 'ALREADY_RUNNING', message: 'Tournament simulation is already running.' };
+      }
+      const lock = await this.lockManager.acquire('krikbuzz:lock:ipl2027-sim:runner', 60000);
+      if (!lock.acquired) {
+        return { status: 'SKIPPED', reason: 'Another backend instance is already running the IPL simulation.' };
+      }
+      acquiredLock = lock;
+      this.lock = lock;
+      this.lastLockRenewAt = Date.now();
 
-    const meta = await this.ensureInitialized();
-    if (meta.tournamentStatus === 'COMPLETED') {
-      return { status: 'COMPLETED', message: 'Tournament already completed. Reset simulation to run again.' };
-    }
+      const meta = await this.ensureInitialized();
+      if (meta.tournamentStatus === 'COMPLETED') {
+        await this.releaseLock();
+        acquiredLock = null;
+        return { status: 'COMPLETED', message: 'Tournament already completed. Reset simulation to run again.' };
+      }
 
-    const intervalMs = Math.max(minIntervalMs, Math.min(10000, Number(ballIntervalMs || meta.ballIntervalMs) || DEFAULT_BALL_INTERVAL_MS));
-    const safeMaxOvers = Math.max(1, Math.min(20, Number(maxOvers || meta.maxOvers) || 20));
-    const nextAutoProgress = typeof autoProgress === 'boolean' ? autoProgress : meta.autoProgress !== false;
-    // Default TRUE in simulation mode so matches start immediately regardless of future scheduled display date
-    const nextAllowFuture = typeof allowFutureOverride === 'boolean' ? allowFutureOverride : meta.allowFutureOverride !== false;
-    await this.saveState(
-      {
-        tournamentStatus: 'RUNNING',
+      const intervalMs = Math.max(minIntervalMs, Math.min(10000, Number(ballIntervalMs || meta.ballIntervalMs) || DEFAULT_BALL_INTERVAL_MS));
+      const safeMaxOvers = Math.max(1, Math.min(20, Number(maxOvers || meta.maxOvers) || 20));
+      const nextAutoProgress = typeof autoProgress === 'boolean' ? autoProgress : meta.autoProgress !== false;
+      // Default TRUE in simulation mode so matches start immediately regardless of future scheduled display date
+      const nextAllowFuture = typeof allowFutureOverride === 'boolean' ? allowFutureOverride : meta.allowFutureOverride !== false;
+      await this.saveState(
+        {
+          tournamentStatus: 'RUNNING',
+          ballIntervalMs: intervalMs,
+          maxOvers: safeMaxOvers,
+          autoProgress: nextAutoProgress,
+          allowFutureOverride: nextAllowFuture,
+        },
+        'LIVE',
+        `Tournament simulation STARTED (ball interval: ${intervalMs}ms, maxOvers: ${safeMaxOvers}, autoProgress: ${nextAutoProgress}, futureOverride: ${nextAllowFuture}).`
+      );
+      this.scheduleTimer(intervalMs);
+      // Immediately execute first tick so Match 1 becomes LIVE without waiting one full interval
+      setImmediate(() => {
+        this.stepOnce().catch((err) => {
+          this.lastError = err.message;
+          console.error('[IPL-SIM] Initial tick error:', err.message);
+        });
+      });
+      this.emit('tournament_status', {
+        status: 'RUNNING',
         ballIntervalMs: intervalMs,
         maxOvers: safeMaxOvers,
         autoProgress: nextAutoProgress,
         allowFutureOverride: nextAllowFuture,
-      },
-      'LIVE',
-      `Tournament simulation STARTED (ball interval: ${intervalMs}ms, maxOvers: ${safeMaxOvers}, autoProgress: ${nextAutoProgress}, futureOverride: ${nextAllowFuture}).`
-    );
-    this.scheduleTimer(intervalMs);
-    // Immediately execute first tick so Match 1 becomes LIVE without waiting one full interval
-    setImmediate(() => {
-      this.stepOnce().catch((err) => {
-        this.lastError = err.message;
-        console.error('[IPL-SIM] Initial tick error:', err.message);
       });
-    });
-    this.emit('tournament_status', {
-      status: 'RUNNING',
-      ballIntervalMs: intervalMs,
-      maxOvers: safeMaxOvers,
-      autoProgress: nextAutoProgress,
-      allowFutureOverride: nextAllowFuture,
-    });
-    return { status: 'RUNNING', ballIntervalMs: intervalMs, maxOvers: safeMaxOvers, autoProgress: nextAutoProgress, allowFutureOverride: nextAllowFuture, lockBackend: lock.backend };
+      acquiredLock = null;
+      return { status: 'RUNNING', ballIntervalMs: intervalMs, maxOvers: safeMaxOvers, autoProgress: nextAutoProgress, allowFutureOverride: nextAllowFuture, lockBackend: lock.backend };
+    } finally {
+      this.starting = false;
+      if (acquiredLock) {
+        this.lock = null;
+        this.lastLockRenewAt = 0;
+        await this.lockManager.release('krikbuzz:lock:ipl2027-sim:runner', acquiredLock.token, acquiredLock.backend);
+      }
+    }
   }
 
   async setAutoProgress(enabled) {
@@ -1141,7 +1209,7 @@ class IplTournamentService {
     const dbTarget = this.getDatabaseTargetInfo();
     const isSafetyBlocked = !models || !dbTarget.safe || this.safetyBlocked;
     const blockedReason = isSafetyBlocked
-      ? `Safety block: Refusing to run IPL simulation writes against "${dbTarget.db || 'unknown'}"${dbTarget.isAtlas ? ' (MongoDB Atlas)' : ''}. Configure IPL_SIM_MONGODB_URI=mongodb://127.0.0.1:27017/krikbuzz_live_sim.`
+      ? `Safety block: MongoDB connection "${dbTarget.db || 'unknown'}"${dbTarget.isAtlas ? ' (MongoDB Atlas)' : ''} is not ready or allowed for IPL simulation writes.`
       : null;
 
     if (!doc?.metadata?.fixtures?.length) {

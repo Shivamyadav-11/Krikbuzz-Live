@@ -6,6 +6,7 @@ const Prediction = require('../models/Prediction');
 
 const IPL_SIM_MATCH_ID_RE = /^(ipl2027-sim-|ipl-2027-sim-state$|cwc2027-sim-|cwc-2027-sim-state$|test2027-sim-|test-2027-sim-state$)/i;
 const FORBIDDEN_DB_NAMES = new Set(['krikbuzz_live', 'admin', 'local', 'config']);
+const LOCALHOST_HOST_RE = /^(127\.0\.0\.1|localhost|::1|\[::1\]|0\.0\.0\.0)$/i;
 
 let simConn = null;
 let simMatchModel = null;
@@ -14,6 +15,72 @@ let simChatModel = null;
 let simPredictionModel = null;
 let simTarget = null;
 let connectingPromise = null;
+
+function isLocalhostUri(rawUri = '') {
+  const { host } = parseMongoTarget(rawUri);
+  return Boolean(host && LOCALHOST_HOST_RE.test(host.trim()));
+}
+
+function isAtlasHost(host = '') {
+  return /mongodb\.net/i.test(String(host || ''));
+}
+
+function canReuseSharedConnection() {
+  if (!mongoose.connection || mongoose.connection.readyState !== 1) return false;
+  if (process.env.NODE_ENV === 'production') return true;
+  if (process.env.ALLOW_ATLAS_IPL_SIM === 'true') return true;
+  const check = validateSimDbTarget({
+    host: mongoose.connection.host,
+    dbName: mongoose.connection.name,
+  });
+  return check.safe;
+}
+
+async function waitForMongooseReady(timeoutMs = 15000) {
+  const conn = mongoose.connection;
+  if (!conn) {
+    throw new Error('Shared Mongoose connection is not initialized.');
+  }
+  if (conn.readyState === 1) {
+    return conn;
+  }
+  if (conn.readyState !== 2) {
+    throw new Error(
+      `Shared MongoDB connection is not ready (readyState=${conn.readyState}). Ensure connectDB() completes before starting tournament schedulers.`
+    );
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      conn.removeListener('connected', onConnected);
+      conn.removeListener('error', onError);
+    };
+    const onConnected = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(conn);
+    };
+    const onError = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err || new Error('Shared MongoDB connection failed while waiting for readiness.'));
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Timed out after ${timeoutMs}ms waiting for shared MongoDB connection.`));
+    }, Math.max(500, Number(timeoutMs) || 15000));
+    if (typeof timer.unref === 'function') timer.unref();
+
+    conn.once('connected', onConnected);
+    conn.once('error', onError);
+  });
+}
 
 function isIplSimMatchId(matchId) {
   return typeof matchId === 'string' && IPL_SIM_MATCH_ID_RE.test(matchId.trim());
@@ -34,7 +101,13 @@ function parseMongoTarget(rawUri = '') {
     const slashIdx = afterAuth.indexOf('/');
     const queryIdx = afterAuth.indexOf('?');
     const hostPart = slashIdx >= 0 ? afterAuth.slice(0, slashIdx) : queryIdx >= 0 ? afterAuth.slice(0, queryIdx) : afterAuth;
-    host = hostPart.split(',')[0].split(':')[0] || null;
+    const firstHost = hostPart.split(',')[0].trim();
+    if (firstHost.startsWith('[')) {
+      const endBracket = firstHost.indexOf(']');
+      host = endBracket >= 0 ? firstHost.slice(0, endBracket + 1) : firstHost;
+    } else {
+      host = firstHost.split(':')[0] || null;
+    }
     if (slashIdx >= 0) {
       const pathPart = afterAuth.slice(slashIdx + 1);
       const qIdx = pathPart.indexOf('?');
@@ -61,7 +134,7 @@ function validateSimDbTarget({ uri = '', host = '', dbName = '' } = {}) {
       host: finalHost || null,
       db: finalDb || null,
       reason:
-        'Safety block: Refusing to run IPL simulation writes against MongoDB Atlas. Configure IPL_SIM_MONGODB_URI=mongodb://127.0.0.1:27017/krikbuzz_live_sim.',
+        'Safety block: Refusing to open a separate simulation connection to MongoDB Atlas. Leave IPL_SIM_MONGODB_URI unset in production to reuse the shared Mongoose connection, or set ALLOW_ATLAS_IPL_SIM=true explicitly.',
     };
   }
 
@@ -178,6 +251,66 @@ function isDedicatedSimDbActive() {
   );
 }
 
+function buildSharedModelsPayload() {
+  const host = mongoose.connection?.host || '';
+  const db = mongoose.connection?.name || '';
+  const isProd = process.env.NODE_ENV === 'production';
+  const isAtlas = isAtlasHost(host);
+  const isOriginalDb = FORBIDDEN_DB_NAMES.has(String(db || '').toLowerCase());
+  return {
+    Match,
+    Ball,
+    Chat,
+    Prediction,
+    dedicated: false,
+    target: {
+      host: host || null,
+      db: db || null,
+      isAtlas,
+      isOriginalDb,
+      dedicated: false,
+      shared: true,
+      safe: isProd || process.env.ALLOW_ATLAS_IPL_SIM === 'true' || (!isAtlas && !isOriginalDb && Boolean(db)),
+    },
+  };
+}
+
+async function ensureSimDbConnected({ simUri = '', timeoutMs = 15000 } = {}) {
+  if (isDedicatedSimDbActive()) {
+    return {
+      Match: simMatchModel,
+      Ball: simBallModel,
+      Chat: simChatModel,
+      Prediction: simPredictionModel,
+      dedicated: true,
+      target: simTarget,
+    };
+  }
+
+  const isProd = process.env.NODE_ENV === 'production';
+  const configuredUri = String(simUri || process.env.IPL_SIM_MONGODB_URI || '').trim();
+
+  if (configuredUri) {
+    if (isProd && isLocalhostUri(configuredUri)) {
+      console.warn(
+        '[SIM-DB] Ignoring localhost IPL_SIM_MONGODB_URI in production; reusing shared Mongoose connection.'
+      );
+    } else {
+      return connectIplSimDb(configuredUri);
+    }
+  }
+
+  await waitForMongooseReady(timeoutMs);
+  if (!canReuseSharedConnection()) {
+    const check = validateSimDbTarget({
+      host: mongoose.connection.host,
+      dbName: mongoose.connection.name,
+    });
+    throw new Error(check.reason || 'Shared MongoDB connection is not allowed for simulation writes.');
+  }
+  return buildSharedModelsPayload();
+}
+
 function getSimModels() {
   if (isDedicatedSimDbActive()) {
     return {
@@ -189,29 +322,8 @@ function getSimModels() {
       target: simTarget,
     };
   }
-  // Allow default mongoose connection ONLY when it is itself an isolated local/test DB
-  if (mongoose.connection && mongoose.connection.readyState === 1) {
-    const check = validateSimDbTarget({
-      host: mongoose.connection.host,
-      dbName: mongoose.connection.name,
-    });
-    if (check.safe) {
-      return {
-        Match,
-        Ball,
-        Chat,
-        Prediction,
-        dedicated: false,
-        target: {
-          host: check.host,
-          db: check.db,
-          isAtlas: check.isAtlas,
-          isOriginalDb: check.isOriginalDb,
-          dedicated: false,
-          safe: true,
-        },
-      };
-    }
+  if (canReuseSharedConnection()) {
+    return buildSharedModelsPayload();
   }
   return null;
 }
@@ -222,14 +334,19 @@ function getSimDatabaseTargetInfo() {
   }
   const host = mongoose.connection?.host || '';
   const db = mongoose.connection?.name || '';
-  const check = validateSimDbTarget({ host, dbName: db });
+  const isProd = process.env.NODE_ENV === 'production';
+  const isAtlas = isAtlasHost(host);
+  const isOriginalDb = FORBIDDEN_DB_NAMES.has(String(db || '').toLowerCase());
+  const ready = mongoose.connection?.readyState === 1;
   return {
-    host: check.host,
-    db: check.db,
-    isAtlas: check.isAtlas,
-    isOriginalDb: check.isOriginalDb,
+    host: host || null,
+    db: db || null,
+    isAtlas,
+    isOriginalDb,
     dedicated: false,
-    safe: check.safe,
+    shared: true,
+    ready,
+    safe: ready && (isProd || process.env.ALLOW_ATLAS_IPL_SIM === 'true' || (!isAtlas && !isOriginalDb && Boolean(db))),
   };
 }
 
@@ -262,8 +379,13 @@ async function closeIplSimDb() {
 
 module.exports = {
   isIplSimMatchId,
+  isLocalhostUri,
+  isAtlasHost,
+  waitForMongooseReady,
+  canReuseSharedConnection,
   validateSimDbTarget,
   connectIplSimDb,
+  ensureSimDbConnected,
   closeIplSimDb,
   isDedicatedSimDbActive,
   getSimModels,

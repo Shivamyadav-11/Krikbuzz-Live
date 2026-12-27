@@ -11,6 +11,13 @@ const SyncLog = require('../models/SyncLog');
 const { validateFixtureInput } = require('./fixtureUtils');
 const { getAllProviders, getProviderById, getProvidersSummary } = require('./providers');
 
+const RENEW_LOCK_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return 0
+`;
+
 const RELEASE_LOCK_LUA = `
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
@@ -62,6 +69,33 @@ class SyncLockManager {
     }
     this.localLocks.set(key, { token, expiresAt: now + ttlMs });
     return { acquired: true, token, backend: 'in-memory' };
+  }
+
+  async renew(key, token, ttlMs = 120000, backend) {
+    if (!token) return false;
+    if (backend === 'redis') {
+      const redis = typeof this.getRedis === 'function' ? this.getRedis() : null;
+      if (redis && typeof redis.eval === 'function') {
+        try {
+          const res = await redis.eval(RENEW_LOCK_LUA, {
+            keys: [key],
+            arguments: [token, String(ttlMs)],
+          });
+          return Number(res) === 1;
+        } catch (err) {
+          console.warn(`[FixtureSync] Redis lock renew error (${redactError(err.message)})`);
+          return false;
+        }
+      }
+      return false;
+    }
+    const now = Date.now();
+    const existing = this.localLocks.get(key);
+    if (existing && existing.token === token && existing.expiresAt > now) {
+      existing.expiresAt = now + ttlMs;
+      return true;
+    }
+    return false;
   }
 
   async release(key, token, backend) {

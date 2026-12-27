@@ -119,20 +119,23 @@ async function startServer() {
       if (env.iplSimAutoStart) {
         iplTournamentService
           .startTournament({ ballIntervalMs: env.iplSimIntervalMs, allowFutureOverride: true })
+          .then((res) => console.log(`[IPL-SIM] Auto-start result: ${res?.status || 'UNKNOWN'}${res?.reason ? ` (${res.reason})` : ''}${res?.message ? ` (${res.message})` : ''}`))
           .catch((err) => console.warn('[IPL-SIM] Auto-start skipped:', err.message));
         cwc2027Service
           .startTournament({ ballIntervalMs: env.iplSimIntervalMs })
+          .then((res) => console.log(`[CWC-2027] Auto-start result: ${res?.status || 'UNKNOWN'}${res?.reason ? ` (${res.reason})` : ''}`))
           .catch((err) => console.warn('[CWC-2027] Auto-start skipped:', err.message));
         testMatchService
           .startTournament({ ballIntervalMs: env.iplSimIntervalMs })
+          .then((res) => console.log(`[TEST-SIM] Auto-start result: ${res?.status || 'UNKNOWN'}${res?.reason ? ` (${res.reason})` : ''}`))
           .catch((err) => console.warn('[TEST-SIM] Auto-start skipped:', err.message));
       }
     },
     onLoseLeadership: () => {
       fixtureSyncService.stopScheduler();
-      iplTournamentService.stopTimer();
-      cwc2027Service.stopTimer();
-      testMatchService.stopTimer();
+      iplTournamentService.stopAndReleaseLock().catch(() => {});
+      cwc2027Service.stopAndReleaseLock().catch(() => {});
+      testMatchService.stopAndReleaseLock().catch(() => {});
       commentaryBatcher.stop();
       simulator.stopAll();
     },
@@ -165,9 +168,11 @@ async function startServer() {
     console.log(`[SERVER] ${signal} received, shutting down gracefully...`);
     await leaderElector.stop();
     fixtureSyncService.stopScheduler();
-    iplTournamentService.stopTimer();
-    cwc2027Service.stopTimer();
-    testMatchService.stopTimer();
+    await Promise.allSettled([
+      iplTournamentService.stopAndReleaseLock(),
+      cwc2027Service.stopAndReleaseLock(),
+      testMatchService.stopAndReleaseLock(),
+    ]);
     commentaryBatcher.stop();
     simulator.stopAll();
     await closeWebSocketServer();

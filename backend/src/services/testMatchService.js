@@ -1,6 +1,6 @@
 const env = require('../config/env');
 const {
-  connectIplSimDb,
+  ensureSimDbConnected: ensureSharedOrSimDb,
   getSimModels,
   getSimDatabaseTargetInfo,
 } = require('./iplSimDb');
@@ -38,7 +38,9 @@ class TestMatchService {
     this.lockManager = new SyncLockManager();
     this.timer = null;
     this.stepping = false;
+    this.starting = false;
     this.lock = null;
+    this.lastLockRenewAt = 0;
     this.lastBallTimestamp = null;
     this.lastError = null;
     this.safetyBlocked = false;
@@ -48,7 +50,7 @@ class TestMatchService {
     const models = getSimModels();
     if (!models) {
       const info = getSimDatabaseTargetInfo();
-      const msg = `Safety block: Refusing to run Men's Test simulation writes against "${info.db || 'unknown'}". Configure IPL_SIM_MONGODB_URI=mongodb://127.0.0.1:27017/krikbuzz_live_sim.`;
+      const msg = `Safety block: MongoDB connection "${info.db || 'unknown'}" is not ready or not allowed for Men's Test simulation writes.`;
       this.safetyBlocked = true;
       this.lastError = msg;
       throw new Error(msg);
@@ -58,17 +60,9 @@ class TestMatchService {
   }
 
   async ensureSimDbConnected() {
-    const existing = getSimModels();
-    if (existing) {
-      this.safetyBlocked = false;
-      return existing;
-    }
-    if (env.iplSimMongoUri) {
-      const connected = await connectIplSimDb(env.iplSimMongoUri);
-      this.safetyBlocked = false;
-      return connected;
-    }
-    return this.getDbModels();
+    const connected = await ensureSharedOrSimDb({ simUri: env.iplSimMongoUri });
+    this.safetyBlocked = false;
+    return connected;
   }
 
   emit(type, payload = {}) {
@@ -159,14 +153,18 @@ class TestMatchService {
   }
 
   async createLiveMatchRecord(fx, meta = {}) {
-    const { Match, Ball } = this.getDbModels();
+    const { Match } = this.getDbModels();
+    const existing = await Match.findOne({ matchId: fx.matchId }).lean();
+    if (existing) {
+      return existing;
+    }
+
     const lineupA = buildTestLineupForTeam(fx.teamA);
     const lineupB = buildTestLineupForTeam(fx.teamB);
 
-    await Match.deleteOne({ matchId: fx.matchId });
-    await Ball.deleteMany({ matchId: fx.matchId });
-
-    const doc = await Match.create({
+    let doc;
+    try {
+      doc = await Match.create({
       matchId: fx.matchId,
       cycle: 1,
       title: `${fx.teamA.name} vs ${fx.teamB.name} (${fx.matchNumber})`,
@@ -216,7 +214,14 @@ class TestMatchService {
         teamBId: fx.teamB.teamId,
         lineups: { teamA: lineupA, teamB: lineupB },
       },
-    });
+      });
+    } catch (err) {
+      if (err && err.code === 11000) {
+        const dup = await Match.findOne({ matchId: fx.matchId }).lean();
+        if (dup) return dup;
+      }
+      throw err;
+    }
     return doc.toObject();
   }
 
@@ -318,6 +323,7 @@ class TestMatchService {
     if (this.stepping) return null;
     this.stepping = true;
     try {
+      if (!(await this.ensureRunnerLockStillHeld())) return null;
       let meta = await this.ensureInitialized();
       if (meta.tournamentStatus === 'COMPLETED') {
         this.stopTimer();
@@ -484,6 +490,41 @@ class TestMatchService {
     }
   }
 
+  async releaseLock() {
+    const activeLock = this.lock;
+    this.lock = null;
+    this.lastLockRenewAt = 0;
+    if (activeLock) {
+      await this.lockManager.release('krikbuzz:lock:test2027-sim:runner', activeLock.token, activeLock.backend);
+    }
+  }
+
+  async stopAndReleaseLock() {
+    this.stopTimer();
+    await this.releaseLock();
+  }
+
+  async ensureRunnerLockStillHeld() {
+    if (!this.lock) return true;
+    const now = Date.now();
+    if (now - this.lastLockRenewAt < 15000) return true;
+    const ok = await this.lockManager.renew(
+      'krikbuzz:lock:test2027-sim:runner',
+      this.lock.token,
+      60000,
+      this.lock.backend
+    );
+    if (!ok) {
+      console.warn('[TEST-SIM] Lost runner lock; stopping local timer.');
+      this.stopTimer();
+      this.lock = null;
+      this.lastLockRenewAt = 0;
+      return false;
+    }
+    this.lastLockRenewAt = now;
+    return true;
+  }
+
   async startTournament({
     ballIntervalMs,
     minIntervalMs = 200,
@@ -493,41 +534,60 @@ class TestMatchService {
     maxDays,
     followOnMargin,
   } = {}) {
-    await this.ensureSimDbConnected();
-    this.getDbModels();
-    if (this.timer) return { status: 'ALREADY_RUNNING' };
+    if (this.starting || this.timer) return { status: 'ALREADY_RUNNING' };
+    this.starting = true;
+    let acquiredLock = null;
+    try {
+      await this.ensureSimDbConnected();
+      this.getDbModels();
+      if (this.timer) return { status: 'ALREADY_RUNNING' };
 
-    const lock = await this.lockManager.acquire('krikbuzz:lock:test2027-sim:runner', 60000);
-    if (!lock.acquired) return { status: 'SKIPPED', reason: 'Another instance is running Test sim.' };
-    this.lock = lock;
+      const lock = await this.lockManager.acquire('krikbuzz:lock:test2027-sim:runner', 60000);
+      if (!lock.acquired) return { status: 'SKIPPED', reason: 'Another instance is running Test sim.' };
+      acquiredLock = lock;
+      this.lock = lock;
+      this.lastLockRenewAt = Date.now();
 
-    const meta = await this.ensureInitialized();
-    if (meta.tournamentStatus === 'COMPLETED') return { status: 'COMPLETED' };
+      const meta = await this.ensureInitialized();
+      if (meta.tournamentStatus === 'COMPLETED') {
+        await this.releaseLock();
+        acquiredLock = null;
+        return { status: 'COMPLETED' };
+      }
 
-    const intervalMs = Math.max(minIntervalMs, Math.min(10000, Number(ballIntervalMs || meta.ballIntervalMs) || DEFAULT_BALL_INTERVAL_MS));
-    const patch = {
-      tournamentStatus: 'RUNNING',
-      ballIntervalMs: intervalMs,
-    };
-    if (declarationOvers !== undefined) patch.declarationOvers = Number(declarationOvers);
-    if (declarationRuns !== undefined) patch.declarationRuns = Number(declarationRuns);
-    if (oversPerDay !== undefined) patch.oversPerDay = Number(oversPerDay);
-    if (maxDays !== undefined) patch.maxDays = Number(maxDays);
-    if (followOnMargin !== undefined) patch.followOnMargin = Number(followOnMargin);
+      const intervalMs = Math.max(minIntervalMs, Math.min(10000, Number(ballIntervalMs || meta.ballIntervalMs) || DEFAULT_BALL_INTERVAL_MS));
+      const patch = {
+        tournamentStatus: 'RUNNING',
+        ballIntervalMs: intervalMs,
+      };
+      if (declarationOvers !== undefined) patch.declarationOvers = Number(declarationOvers);
+      if (declarationRuns !== undefined) patch.declarationRuns = Number(declarationRuns);
+      if (oversPerDay !== undefined) patch.oversPerDay = Number(oversPerDay);
+      if (maxDays !== undefined) patch.maxDays = Number(maxDays);
+      if (followOnMargin !== undefined) patch.followOnMargin = Number(followOnMargin);
 
-    await this.saveState(
-      patch,
-      'LIVE',
-      `Men's Test Cricket simulation STARTED (${intervalMs}ms/ball).`
-    );
-    this.scheduleTimer(intervalMs);
-    setImmediate(() => {
-      this.stepOnce().catch((err) => {
-        this.lastError = err.message;
+      await this.saveState(
+        patch,
+        'LIVE',
+        `Men's Test Cricket simulation STARTED (${intervalMs}ms/ball).`
+      );
+      this.scheduleTimer(intervalMs);
+      setImmediate(() => {
+        this.stepOnce().catch((err) => {
+          this.lastError = err.message;
+        });
       });
-    });
-    this.emit('tournament_status', { status: 'RUNNING', ballIntervalMs: intervalMs });
-    return { status: 'RUNNING', ballIntervalMs: intervalMs };
+      this.emit('tournament_status', { status: 'RUNNING', ballIntervalMs: intervalMs });
+      acquiredLock = null;
+      return { status: 'RUNNING', ballIntervalMs: intervalMs, lockBackend: lock.backend };
+    } finally {
+      this.starting = false;
+      if (acquiredLock) {
+        this.lock = null;
+        this.lastLockRenewAt = 0;
+        await this.lockManager.release('krikbuzz:lock:test2027-sim:runner', acquiredLock.token, acquiredLock.backend);
+      }
+    }
   }
 
   async pauseSimulation() {

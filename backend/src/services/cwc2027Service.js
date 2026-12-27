@@ -1,6 +1,6 @@
 const env = require('../config/env');
 const {
-  connectIplSimDb,
+  ensureSimDbConnected: ensureSharedOrSimDb,
   getSimModels,
   getSimDatabaseTargetInfo,
 } = require('./iplSimDb');
@@ -48,7 +48,9 @@ class Cwc2027Service {
     this.lockManager = new SyncLockManager();
     this.timer = null;
     this.stepping = false;
+    this.starting = false;
     this.lock = null;
+    this.lastLockRenewAt = 0;
     this.lastBallTimestamp = null;
     this.lastError = null;
     this.safetyBlocked = false;
@@ -58,7 +60,7 @@ class Cwc2027Service {
     const models = getSimModels();
     if (!models) {
       const info = getSimDatabaseTargetInfo();
-      const msg = `Safety block: Refusing to run CWC 2027 simulation writes against "${info.db || 'unknown'}". Configure IPL_SIM_MONGODB_URI=mongodb://127.0.0.1:27017/krikbuzz_live_sim.`;
+      const msg = `Safety block: MongoDB connection "${info.db || 'unknown'}" is not ready or not allowed for CWC 2027 simulation writes.`;
       this.safetyBlocked = true;
       this.lastError = msg;
       throw new Error(msg);
@@ -68,17 +70,9 @@ class Cwc2027Service {
   }
 
   async ensureSimDbConnected() {
-    const existing = getSimModels();
-    if (existing) {
-      this.safetyBlocked = false;
-      return existing;
-    }
-    if (env.iplSimMongoUri) {
-      const connected = await connectIplSimDb(env.iplSimMongoUri);
-      this.safetyBlocked = false;
-      return connected;
-    }
-    return this.getDbModels();
+    const connected = await ensureSharedOrSimDb({ simUri: env.iplSimMongoUri });
+    this.safetyBlocked = false;
+    return connected;
   }
 
   emit(type, payload = {}) {
@@ -348,15 +342,19 @@ class Cwc2027Service {
   }
 
   async createLiveMatchRecord(fx, maxOvers = CWC_MAX_OVERS) {
-    const { Match, Ball } = this.getDbModels();
+    const { Match } = this.getDbModels();
+    const existing = await Match.findOne({ matchId: fx.matchId }).lean();
+    if (existing) {
+      return existing;
+    }
+
     const safeMaxOvers = Math.max(1, Math.min(CWC_MAX_OVERS, Number(maxOvers) || CWC_MAX_OVERS));
     const lineupA = buildT20LineupForTeam(fx.teamA);
     const lineupB = buildT20LineupForTeam(fx.teamB);
 
-    await Match.deleteOne({ matchId: fx.matchId });
-    await Ball.deleteMany({ matchId: fx.matchId });
-
-    const doc = await Match.create({
+    let doc;
+    try {
+      doc = await Match.create({
       matchId: fx.matchId,
       cycle: 1,
       title: `${fx.teamA.name} vs ${fx.teamB.name}`,
@@ -400,7 +398,14 @@ class Cwc2027Service {
         teamBId: fx.teamB.teamId,
         lineups: { teamA: lineupA, teamB: lineupB },
       },
-    });
+      });
+    } catch (err) {
+      if (err && err.code === 11000) {
+        const dup = await Match.findOne({ matchId: fx.matchId }).lean();
+        if (dup) return dup;
+      }
+      throw err;
+    }
     return doc.toObject();
   }
 
@@ -512,6 +517,7 @@ class Cwc2027Service {
     if (this.stepping) return null;
     this.stepping = true;
     try {
+      if (!(await this.ensureRunnerLockStillHeld())) return null;
       let meta = await this.ensureInitialized();
       if (meta.tournamentStatus === 'COMPLETED') {
         this.stopTimer();
@@ -699,33 +705,87 @@ class Cwc2027Service {
     }
   }
 
-  async startTournament({ ballIntervalMs, maxOvers, minIntervalMs = 200 } = {}) {
-    await this.ensureSimDbConnected();
-    this.getDbModels();
-    if (this.timer) return { status: 'ALREADY_RUNNING' };
+  async releaseLock() {
+    const activeLock = this.lock;
+    this.lock = null;
+    this.lastLockRenewAt = 0;
+    if (activeLock) {
+      await this.lockManager.release('krikbuzz:lock:cwc2027-sim:runner', activeLock.token, activeLock.backend);
+    }
+  }
 
-    const lock = await this.lockManager.acquire('krikbuzz:lock:cwc2027-sim:runner', 60000);
-    if (!lock.acquired) return { status: 'SKIPPED', reason: 'Another instance is running CWC 2027.' };
-    this.lock = lock;
+  async stopAndReleaseLock() {
+    this.stopTimer();
+    await this.releaseLock();
+  }
 
-    const meta = await this.ensureInitialized();
-    if (meta.tournamentStatus === 'COMPLETED') return { status: 'COMPLETED' };
-
-    const intervalMs = Math.max(minIntervalMs, Math.min(10000, Number(ballIntervalMs || meta.ballIntervalMs) || DEFAULT_BALL_INTERVAL_MS));
-    const safeMaxOvers = Math.max(1, Math.min(CWC_MAX_OVERS, Number(maxOvers || meta.maxOvers) || CWC_MAX_OVERS));
-    await this.saveState(
-      { tournamentStatus: 'RUNNING', ballIntervalMs: intervalMs, maxOvers: safeMaxOvers, allowFutureOverride: true },
-      'LIVE',
-      `Men's T20 World Cup simulation STARTED (${safeMaxOvers} overs/innings, ${intervalMs}ms/ball).`
+  async ensureRunnerLockStillHeld() {
+    if (!this.lock) return true;
+    const now = Date.now();
+    if (now - this.lastLockRenewAt < 15000) return true;
+    const ok = await this.lockManager.renew(
+      'krikbuzz:lock:cwc2027-sim:runner',
+      this.lock.token,
+      60000,
+      this.lock.backend
     );
-    this.scheduleTimer(intervalMs);
-    setImmediate(() => {
-      this.stepOnce().catch((err) => {
-        this.lastError = err.message;
+    if (!ok) {
+      console.warn('[CWC-2027] Lost runner lock; stopping local timer.');
+      this.stopTimer();
+      this.lock = null;
+      this.lastLockRenewAt = 0;
+      return false;
+    }
+    this.lastLockRenewAt = now;
+    return true;
+  }
+
+  async startTournament({ ballIntervalMs, maxOvers, minIntervalMs = 200 } = {}) {
+    if (this.starting || this.timer) return { status: 'ALREADY_RUNNING' };
+    this.starting = true;
+    let acquiredLock = null;
+    try {
+      await this.ensureSimDbConnected();
+      this.getDbModels();
+      if (this.timer) return { status: 'ALREADY_RUNNING' };
+
+      const lock = await this.lockManager.acquire('krikbuzz:lock:cwc2027-sim:runner', 60000);
+      if (!lock.acquired) return { status: 'SKIPPED', reason: 'Another instance is running CWC 2027.' };
+      acquiredLock = lock;
+      this.lock = lock;
+      this.lastLockRenewAt = Date.now();
+
+      const meta = await this.ensureInitialized();
+      if (meta.tournamentStatus === 'COMPLETED') {
+        await this.releaseLock();
+        acquiredLock = null;
+        return { status: 'COMPLETED' };
+      }
+
+      const intervalMs = Math.max(minIntervalMs, Math.min(10000, Number(ballIntervalMs || meta.ballIntervalMs) || DEFAULT_BALL_INTERVAL_MS));
+      const safeMaxOvers = Math.max(1, Math.min(CWC_MAX_OVERS, Number(maxOvers || meta.maxOvers) || CWC_MAX_OVERS));
+      await this.saveState(
+        { tournamentStatus: 'RUNNING', ballIntervalMs: intervalMs, maxOvers: safeMaxOvers, allowFutureOverride: true },
+        'LIVE',
+        `Men's T20 World Cup simulation STARTED (${safeMaxOvers} overs/innings, ${intervalMs}ms/ball).`
+      );
+      this.scheduleTimer(intervalMs);
+      setImmediate(() => {
+        this.stepOnce().catch((err) => {
+          this.lastError = err.message;
+        });
       });
-    });
-    this.emit('tournament_status', { status: 'RUNNING', ballIntervalMs: intervalMs, maxOvers: safeMaxOvers });
-    return { status: 'RUNNING', ballIntervalMs: intervalMs, maxOvers: safeMaxOvers };
+      this.emit('tournament_status', { status: 'RUNNING', ballIntervalMs: intervalMs, maxOvers: safeMaxOvers });
+      acquiredLock = null;
+      return { status: 'RUNNING', ballIntervalMs: intervalMs, maxOvers: safeMaxOvers, lockBackend: lock.backend };
+    } finally {
+      this.starting = false;
+      if (acquiredLock) {
+        this.lock = null;
+        this.lastLockRenewAt = 0;
+        await this.lockManager.release('krikbuzz:lock:cwc2027-sim:runner', acquiredLock.token, acquiredLock.backend);
+      }
+    }
   }
 
   async pauseSimulation() {

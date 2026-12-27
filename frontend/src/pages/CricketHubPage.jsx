@@ -567,7 +567,7 @@ export default function CricketHubPage() {
       </div>
       )}
 
-      {error && (
+      {error && !(category === 'ipl' && section === 'matches') && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
@@ -587,6 +587,11 @@ export default function CricketHubPage() {
       ) : category === 'ipl' && section === 'matches' ? (
         <IplLiveAndTable
           officialTeams={data?.teams?.length ? data.teams : data?.teamOptions || []}
+          parentError={error}
+          onRetryParent={() => {
+            loadSummary();
+            loadCategory();
+          }}
         />
       ) : error ? null : section === 'matches' ? (
         data?.matches?.length ? (

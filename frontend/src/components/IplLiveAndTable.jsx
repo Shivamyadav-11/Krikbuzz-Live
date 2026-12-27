@@ -315,7 +315,11 @@ function CompletedMatchCard({ match }) {
  * Displays ONLY: Currently LIVE match (with inline Match Centre), Completed Results, and live Points Table.
  * NO future schedule, NO upcoming matches list, NO calendar, NO Official/Simulated mode switch.
  */
-export default function IplLiveAndTable({ officialTeams = [] }) {
+export default function IplLiveAndTable({
+  officialTeams = [],
+  parentError = '',
+  onRetryParent = null,
+}) {
   const [overview, setOverview] = useState(null);
   const [completedMatches, setCompletedMatches] = useState([]);
   const [tableData, setTableData] = useState(null);
@@ -341,27 +345,60 @@ export default function IplLiveAndTable({ officialTeams = [] }) {
     }
   }, []);
 
+  const handleRetry = useCallback(() => {
+    setError('');
+    loadAll();
+    if (typeof onRetryParent === 'function') {
+      onRetryParent();
+    }
+  }, [loadAll, onRetryParent]);
+
   useEffect(() => {
     loadAll();
   }, [loadAll]);
 
-  // Real-time updates via existing plain WebSocket (/ws?matchId=ipl-2027-sim)
+  // Real-time updates via existing plain WebSocket (/ws?matchId=ipl-2027-sim) with debounce & auto-reconnect
   useEffect(() => {
     const wsUrl = WS_BASE.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws?matchId=ipl-2027-sim';
-    let socket;
+    let socket = null;
     let closed = false;
-    try {
-      socket = new WebSocket(wsUrl);
-      socket.onmessage = () => {
-        if (!closed) {
-          loadAll();
-        }
-      };
-    } catch {
-      // Optional when WS unavailable
-    }
+    let reconnectTimer = null;
+    let refreshTimer = null;
+    let attempt = 0;
+
+    const scheduleRefresh = () => {
+      if (closed || refreshTimer) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        if (!closed) loadAll();
+      }, 250);
+    };
+
+    const connect = () => {
+      if (closed) return;
+      try {
+        socket = new WebSocket(wsUrl);
+        socket.onopen = () => {
+          attempt = 0;
+        };
+        socket.onmessage = scheduleRefresh;
+        socket.onclose = () => {
+          if (closed) return;
+          const delay = Math.min(1000 * Math.pow(2, attempt), 10000);
+          attempt += 1;
+          reconnectTimer = setTimeout(connect, delay);
+        };
+      } catch {
+        // Optional when WS unavailable
+      }
+    };
+
+    connect();
+
     return () => {
       closed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (refreshTimer) clearTimeout(refreshTimer);
       try {
         socket?.close();
       } catch {
@@ -371,6 +408,8 @@ export default function IplLiveAndTable({ officialTeams = [] }) {
   }, [loadAll]);
 
   const liveDetail = overview?.liveMatchDetail || null;
+  const schedulerHealth = overview?.schedulerHealth || null;
+  const combinedError = error || parentError || '';
   const hasStandings = Boolean(tableData?.standings?.length > 0);
   const displayRows = hasStandings
     ? tableData.standings
@@ -400,22 +439,22 @@ export default function IplLiveAndTable({ officialTeams = [] }) {
             Continuous sequential IPL live matches powered by verified post-auction franchise squads.
           </span>
         </div>
-        <button type="button" onClick={loadAll} className="btn-secondary !min-h-[34px] !px-2.5 !py-1 !text-[11px]">
+        <button type="button" onClick={handleRetry} className="btn-secondary !min-h-[34px] !px-2.5 !py-1 !text-[11px]">
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           Refresh
         </button>
       </div>
 
-      {error && (
+      {combinedError && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
         >
           <span className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {error}
+            {combinedError}
           </span>
-          <button type="button" onClick={loadAll} className="btn-secondary !px-3 !text-xs">
+          <button type="button" onClick={handleRetry} className="btn-secondary !px-3 !text-xs">
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             Retry
           </button>
@@ -444,9 +483,24 @@ export default function IplLiveAndTable({ officialTeams = [] }) {
                   <div className="card p-6 text-center">
                     <Activity className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
                     <p className="mt-2 text-sm font-bold text-white">No IPL match is currently live.</p>
-                    <p className="mt-1 text-xs text-slate-400">
-                      When the backend runner is active on a safe local database, the next IPL match starts automatically.
-                    </p>
+                    {schedulerHealth?.safetyBlocked ? (
+                      <div className="mx-auto mt-2 max-w-lg space-y-2 text-xs text-amber-200">
+                        <p>
+                          Simulated IPL writes are intentionally blocked while the backend is connected to MongoDB Atlas (
+                          <strong className="font-mono text-white">
+                            {overview?.databaseTarget?.db || 'krikbuzz_live'}
+                          </strong>
+                          ).
+                        </p>
+                        <p className="rounded-lg border border-navy-700 bg-navy-950/80 px-3 py-2 font-mono text-[11px] text-live-glow">
+                          $env:MONGODB_URI=&quot;mongodb://127.0.0.1:27017/krikbuzz_live_sim&quot;; npm run dev --prefix backend
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-xs text-slate-400">
+                        When the backend runner is active on a safe local database, the next IPL match starts automatically.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

@@ -21,11 +21,28 @@ api.interceptors.request.use((config) => {
 
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    const config = error?.config;
+    const isTransientGet =
+      config &&
+      String(config.method || 'get').toLowerCase() === 'get' &&
+      !error.response &&
+      !config._retriedOnce;
+
+    if (isTransientGet) {
+      config._retriedOnce = true;
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return api.request(config);
+    }
+
+    const endpoint = config?.url ? `${String(config.method || 'GET').toUpperCase()} ${config.url}` : '';
+    const isNetworkErr = !error?.response && /network error/i.test(String(error?.message || ''));
     const message =
       error?.response?.data?.error ||
       error?.response?.data?.message ||
-      error?.message ||
+      (isNetworkErr
+        ? `Cannot reach backend API${endpoint ? ` (${endpoint})` : ''}. Confirm the backend server is running.`
+        : error?.message) ||
       'Request failed';
     error.friendlyMessage = message;
     return Promise.reject(error);

@@ -50,6 +50,14 @@ class IplTournamentService {
     this.lastMatchSeq = 0;
     this.lastBallTimestamp = null;
     this.lastError = null;
+    this.safetyBlocked = false;
+  }
+
+  getDatabaseTargetInfo() {
+    const host = mongoose.connection?.host || '';
+    const db = mongoose.connection?.name || '';
+    const isAtlas = /mongodb\.net/i.test(host);
+    return { host: host || null, db: db || null, isAtlas };
   }
 
   assertSafeDatabaseTarget(uriOverride = null) {
@@ -61,9 +69,11 @@ class IplTournamentService {
     ) {
       const msg =
         'Safety block: Refusing to run IPL simulation writes against MongoDB Atlas. Use an isolated local/test database or set ALLOW_ATLAS_IPL_SIM=true explicitly.';
+      this.safetyBlocked = true;
       this.lastError = msg;
       throw new Error(msg);
     }
+    this.safetyBlocked = false;
   }
 
   emit(eventType, payload = {}) {
@@ -1066,6 +1076,13 @@ class IplTournamentService {
 
   async getOverview() {
     const doc = await this.loadStateDoc();
+    const dbTarget = this.getDatabaseTargetInfo();
+    const isSafetyBlocked =
+      process.env.ALLOW_ATLAS_IPL_SIM !== 'true' && (this.safetyBlocked || dbTarget.isAtlas);
+    const blockedReason = isSafetyBlocked
+      ? 'Safety block: Refusing to run IPL simulation writes against MongoDB Atlas. Use an isolated local database (mongodb://127.0.0.1:27017/krikbuzz_live_sim) to run continuous live IPL matches.'
+      : null;
+
     if (!doc?.metadata?.fixtures?.length) {
       const { fixtures, validation } = generateIpl2027SimSchedule();
       const table = this.computeStandingsAndForm(fixtures);
@@ -1076,10 +1093,27 @@ class IplTournamentService {
         dataClassification: 'SIMULATED',
         label: SIM_LABEL,
         initialized: false,
-        tournamentStatus: 'IDLE',
+        tournamentStatus: isSafetyBlocked ? 'SAFETY_BLOCKED' : 'IDLE',
         ballIntervalMs: DEFAULT_BALL_INTERVAL_MS,
+        databaseTarget: dbTarget,
+        schedulerHealth: {
+          running: Boolean(this.timer),
+          status: isSafetyBlocked ? 'SAFETY_BLOCKED' : 'IDLE',
+          safetyBlocked: isSafetyBlocked,
+          blockedReason,
+          currentMatchId: null,
+          queuePosition: 0,
+          totalQueue: fixtures.length,
+          lastBallTimestamp: this.lastBallTimestamp,
+          lastError: this.lastError || blockedReason,
+          ballIntervalMs: DEFAULT_BALL_INTERVAL_MS,
+          allowFutureOverride: true,
+          autoProgress: true,
+          simulationMode: true,
+        },
         progress: { totalLeague: 70, completedLeague: 0, totalPlayoffs: 0, completedPlayoffs: 0 },
         liveMatch: null,
+        liveMatchDetail: null,
         nextMatch: fixtures[0],
         pointsTable: table,
         playoffs: [],
@@ -1173,6 +1207,8 @@ class IplTournamentService {
     const schedulerHealth = {
       running: Boolean(this.timer),
       status: meta.tournamentStatus || 'IDLE',
+      safetyBlocked: isSafetyBlocked,
+      blockedReason,
       currentMatchId: meta.activeMatchId || null,
       queuePosition: completedLeague + completedPlayoffs + (meta.activeMatchId ? 1 : 0),
       totalQueue: leagueFixtures.length + playoffs.length,
@@ -1193,6 +1229,7 @@ class IplTournamentService {
       initialized: true,
       tournamentStatus: meta.tournamentStatus || 'IDLE',
       ballIntervalMs: meta.ballIntervalMs || DEFAULT_BALL_INTERVAL_MS,
+      databaseTarget: dbTarget,
       schedulerHealth,
       progress: {
         totalLeague: leagueFixtures.length,

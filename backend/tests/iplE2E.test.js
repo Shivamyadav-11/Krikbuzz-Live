@@ -43,6 +43,27 @@ test.after(async () => {
 });
 
 test('E2E Acceptance: real timer + real ws automatically runs M1 -> completes -> updates points -> starts M2', async () => {
+  // Verify pre-init API contract for all IPL endpoints (teams, players, overview, points table, dev runner)
+  const [preOv, teamsApi, playersApi, ptsApi, runnerApi] = await Promise.all([
+    request(baseUrl).get('/api/ipl-sim/overview'),
+    request(baseUrl).get('/api/cricket/ipl').query({ section: 'teams', season: '2027' }),
+    request(baseUrl).get('/api/cricket/ipl').query({ section: 'players', season: '2027' }),
+    request(baseUrl).get('/api/ipl-sim/points-table'),
+    request(baseUrl).get('/api/ipl-sim/dev-runner/state'),
+  ]);
+  assert.equal(preOv.status, 200);
+  assert.ok(preOv.body.schedulerHealth, 'pre-init overview includes schedulerHealth');
+  assert.ok(preOv.body.databaseTarget, 'pre-init overview includes databaseTarget');
+  assert.equal(preOv.body.liveMatchDetail, null, 'pre-init overview includes explicit liveMatchDetail: null');
+  assert.equal(teamsApi.status, 200);
+  assert.equal(teamsApi.body.teams.length, 10, 'IPL Teams API returns 10 franchises');
+  assert.equal(playersApi.status, 200);
+  assert.ok(playersApi.body.players.length >= 100, 'IPL Players API returns page of verified squad players');
+  assert.equal(playersApi.body.counts.players, 249, 'IPL Players API reports all 249 verified squad players');
+  assert.equal(ptsApi.status, 200);
+  assert.equal(ptsApi.body.standings.length, 10, 'IPL Points Table API returns 10 franchises');
+  assert.equal(runnerApi.status, 200);
+
   // Seed generic dummy demo match to assert public IPL listing excludes it while bare contract keeps it
   await Match.create({
     matchId: 'demo',
